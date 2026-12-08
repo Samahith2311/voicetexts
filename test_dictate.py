@@ -158,7 +158,8 @@ class FakeOllama:
         self.patch = mock.patch.object(dictate, "OLLAMA_URL", url)
 
     def __enter__(self):
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # A short poll interval makes shutdown() quick.
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.patch.start()
         return self
 
