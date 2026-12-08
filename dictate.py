@@ -124,6 +124,8 @@ def is_faithful(raw, cleaned):
     An answer adds or reorders words, and a summary drops most of them.
     """
     spoken, kept = words(raw), words(cleaned)
+    if len(kept) > 1 and cleaned.isupper() and not raw.isupper():
+        return False  # it obeyed a dictated request to shout
     remaining = iter(spoken)
     if not kept or not all(word in remaining for word in kept):  # keeps the order
         return False
