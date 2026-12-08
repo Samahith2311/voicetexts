@@ -1,6 +1,10 @@
-"""Hold Right Ctrl to record, release to transcribe, clean up and paste. Runs offline."""
+"""Hold Right Ctrl to record, release to transcribe, clean up and paste. Runs offline.
+
+Runs in the system tray. Start it with pythonw.exe to have no console window.
+"""
 
 import json
+import logging
 import os
 import re
 import sys
@@ -19,6 +23,12 @@ from queue import Empty, Queue
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+import runtime
+
+if __name__ == "__main__":  # before the other imports, so their failures are logged
+    runtime.ensure_streams()
+    runtime.setup_logging()
+
 import numpy as np
 import pyperclip
 import sounddevice as sd
@@ -26,6 +36,11 @@ from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
 from pynput import keyboard
 
+import ui
+
+log = logging.getLogger("voicetexts")  # never give it dictated text
+
+SETTINGS_FILE = runtime.SETTINGS_FILE
 MODEL_NAME = "large-v3-turbo"
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
@@ -34,7 +49,7 @@ MIN_SECONDS = 0.3  # shorter recordings are treated as accidental taps
 PASTE_SETTLE_SECONDS = 0.3  # time for the target app to read the clipboard
 VK_V = 0x56
 
-CLEANUP = True  # False pastes the raw transcript
+CLEANUP = True  # False pastes the raw transcript. The tray menu's saved choice wins.
 CLEANUP_MODEL = "qwen2.5:3b"
 CLEANUP_TIMEOUT_SECONDS = 3.0  # after this the raw transcript is pasted
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
@@ -204,9 +219,14 @@ def clean_up(raw):
     worker.start()
     worker.join(CLEANUP_TIMEOUT_SECONDS)
     if worker.is_alive():
+        log.warning("Cleanup skipped: Ollama took longer than %gs", CLEANUP_TIMEOUT_SECONDS)
         return raw, f"Ollama took longer than {CLEANUP_TIMEOUT_SECONDS:g}s"
     if "error" in result:
-        return raw, f"Ollama error: {result['error']}"
+        error = result["error"]
+        # Only network errors are certain not to quote the request or the reply.
+        detail = error if isinstance(error, OSError) else type(error).__name__
+        log.warning("Cleanup skipped: %s", detail)
+        return raw, f"Ollama error: {error}"
     if not is_faithful(raw, result["reply"]):
         return raw, f"the model changed your words: {result['reply']!r}"
     return result["reply"], None
@@ -221,6 +241,7 @@ def warm_up_cleanup():
         ask_ollama("hello", timeout=120)
     except Exception as error:
         print(f"Cleanup unavailable ({error}). Pasting the raw transcript until Ollama works.")
+        log.warning("Cleanup unavailable: %s", error)
 
 
 def send_ctrl_v():
@@ -285,6 +306,8 @@ def handle_key(pressed, recorder, on_audio):
 
 
 def process(model, audio):
+    """Transcribe, clean up and paste. Return False if something went wrong."""
+    raw = ""
     try:
         seconds = len(audio) / SAMPLE_RATE
         print(f"Transcribing {seconds:.1f}s of audio...")
@@ -293,7 +316,7 @@ def process(model, audio):
         transcribed = time.perf_counter()
         if not raw:
             print(f"Ignored: too short or silent ({transcribed - started:.2f}s).")
-            return
+            return True
         text, problem = clean_up(raw)
         cleaned = time.perf_counter()
         print(f"Raw:     {raw}")
@@ -307,40 +330,131 @@ def process(model, audio):
             f"Times:   transcribe {transcribed - started:.2f}s | "
             f"cleanup {cleaned - transcribed:.2f}s | paste {pasted - cleaned:.2f}s"
         )
-    except Exception:  # a worker thread would otherwise swallow the error
-        traceback.print_exc()
+        return True
+    except Exception as error:  # a worker thread would otherwise swallow the error
+        traceback.print_exc()  # console only
+        if raw:  # the message could quote the dictation, so log only where it failed
+            frames = "".join(traceback.format_tb(error.__traceback__))
+            log.error("Dictation failed: %s\n%s", type(error).__name__, frames)
+        else:
+            log.error("Dictation failed", exc_info=error)
+        return False
+
+
+class App:
+    """Connects the hotkey, the recorder and the worker to the shown state."""
+
+    def __init__(self, recorder, status, worker):
+        self.recorder, self.status, self.worker = recorder, status, worker
+        self.model = None  # the hotkey is ignored until this has loaded
+
+    def handle(self, kind, value=None):
+        """Act on one event. Return False when the app should quit."""
+        if kind == "quit":
+            if self.recorder.recording:
+                self.recorder.stop()
+            return False
+        if kind == "ready":
+            self.model = value
+            self.status.loaded()
+            print("Ready. Hold Right Ctrl to dictate. Press Ctrl+C here to quit.")
+        elif kind == "failed":
+            self.status.error()
+        elif kind == "key" and self.model is not None:
+            self._key(value)
+        return True
+
+    def _key(self, pressed):
+        try:
+            handle_key(pressed, self.recorder, self._submit)
+        except Exception as error:  # e.g. no microphone: report and carry on
+            print(f"Microphone error: {error}")
+            log.exception("Microphone error")
+            self.status.error()
+        else:
+            self.status.set_recording(self.recorder.recording)
+
+    def _submit(self, audio):
+        self.status.processing_started()
+        self.worker.submit(self._process, audio)
+
+    def _process(self, audio):
+        ok = False
+        try:
+            ok = process(self.model, audio)
+        finally:
+            self.status.processing_done(ok)
+
+
+def load_in_background(events):
+    """Load the models off the main thread, so that Quit works meanwhile."""
+    try:
+        print(f"Loading {MODEL_NAME} on the GPU...")
+        started = time.perf_counter()
+        model = load_model()
+        print(f"Model loaded in {time.perf_counter() - started:.1f}s.")
+        warm_up_cleanup()
+    except Exception as error:
+        print(f"Could not load the speech model: {error}")
+        log.exception("Could not load the speech model")
+        events.put(("failed", None))
+    else:
+        events.put(("ready", model))
+
+
+def toggle_cleanup():
+    """Tray menu action: switch cleanup on or off and remember the choice."""
+    global CLEANUP
+    CLEANUP = not CLEANUP
+    try:
+        runtime.save_cleanup(CLEANUP, SETTINGS_FILE)
+    except OSError:
+        log.exception("Could not save the cleanup setting")
+    print(f"Cleanup {'on' if CLEANUP else 'off'}.")
+    if CLEANUP:
+        threading.Thread(target=warm_up_cleanup, daemon=True).start()
 
 
 def main():
+    global CLEANUP
+    instance = runtime.claim_single_instance()
+    if instance is None:
+        print("voicetexts is already running.")
+        return
     # Printing a transcript must never fail, whatever the console can encode.
     sys.stdout.reconfigure(errors="replace")
-    print(f"Loading {MODEL_NAME} on the GPU...")
-    started = time.perf_counter()
-    model = load_model()
-    print(f"Model loaded in {time.perf_counter() - started:.1f}s.")
-    warm_up_cleanup()
+    CLEANUP = runtime.load_cleanup(CLEANUP, SETTINGS_FILE)
 
-    # The keyboard hook must return fast, so it only queues events.
+    # The keyboard hook and the tray menu must return fast, so they only queue events.
     events = Queue()
+    indicator = ui.Indicator()
+    tray = ui.Tray(lambda: CLEANUP, toggle_cleanup, lambda: events.put(("quit", None)))
+
+    def show(state):
+        tray.show(state)
+        indicator.show(state)
+
     listener = keyboard.Listener(
-        on_press=lambda key: events.put(True) if key == HOTKEY else None,
-        on_release=lambda key: events.put(False) if key == HOTKEY else None,
+        on_press=lambda key: events.put(("key", True)) if key == HOTKEY else None,
+        on_release=lambda key: events.put(("key", False)) if key == HOTKEY else None,
     )
-    recorder = Recorder()
-    # One worker keeps pastes in order and lets you record while it transcribes.
-    with listener, ThreadPoolExecutor(max_workers=1) as worker:
-        print("Ready. Hold Right Ctrl to dictate. Press Ctrl+C here to quit.")
-        while True:
-            try:
-                pressed = events.get(timeout=0.5)  # timeout lets Ctrl+C through
-            except Empty:
-                continue
-            try:
-                handle_key(
-                    pressed, recorder, lambda audio: worker.submit(process, model, audio)
-                )
-            except Exception as error:  # e.g. no microphone: report and carry on
-                print(f"Microphone error: {error}")
+    try:
+        tray.start()
+        # One worker keeps pastes in order and lets you record while it transcribes.
+        with listener, ThreadPoolExecutor(max_workers=1) as worker:
+            app = App(Recorder(), ui.Status(show), worker)
+            threading.Thread(target=load_in_background, args=(events,), daemon=True).start()
+            while True:
+                try:
+                    event = events.get(timeout=0.5)  # timeout lets Ctrl+C through
+                except Empty:
+                    continue
+                if not app.handle(*event):
+                    break
+    finally:
+        tray.stop()
+        indicator.close()
+        runtime.release_single_instance(instance)
 
 
 if __name__ == "__main__":

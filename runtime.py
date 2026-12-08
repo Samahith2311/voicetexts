@@ -1,0 +1,97 @@
+"""What the app needs to run without a console: settings, log and single copy.
+
+Standard library only, so it can be set up before anything else is imported.
+"""
+
+import ctypes
+import faulthandler
+import json
+import logging
+import os
+import sys
+import threading
+from ctypes import wintypes
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "voicetexts"
+SETTINGS_FILE = DATA_DIR / "settings.json"
+LOG_FILE = DATA_DIR / "voicetexts.log"
+INSTANCE_NAME = "Local\\voicetexts-dictation"  # one copy per signed-in user
+ERROR_ALREADY_EXISTS = 183
+
+log = logging.getLogger("voicetexts")
+log.addHandler(logging.NullHandler())  # silent until setup_logging adds the file
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+kernel32.CreateMutexW.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+
+def ensure_streams():
+    """pythonw has no console: give print() and libraries somewhere to write."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
+def setup_logging(path=LOG_FILE):
+    """Send warnings, errors and crashes to the log file.
+
+    Never pass dictated text to the logger.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)  # libraries log transcripts only below this
+
+    def unhandled(kind, error, trace):
+        log.critical("Unhandled error", exc_info=(kind, error, trace))
+        sys.__excepthook__(kind, error, trace)
+
+    sys.excepthook = unhandled
+    threading.excepthook = lambda args: log.critical(
+        "Unhandled error in a thread",
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+    )
+    # A crash inside a native library skips Python. Kept apart so the log can rotate.
+    faulthandler.enable(open(path.with_name("crash.log"), "a", encoding="utf-8"))
+
+
+def load_cleanup(default, path=SETTINGS_FILE):
+    """The saved cleanup choice, or default if there is none."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))["cleanup"]
+        if not isinstance(value, bool):
+            raise ValueError("cleanup is not true or false")
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log.warning("Cannot read %s (%s). Using the default.", path, error)
+        return default
+    return value
+
+
+def save_cleanup(value, path=SETTINGS_FILE):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"cleanup": value}), encoding="utf-8")
+    os.replace(temporary, path)  # never leaves a half-written file
+
+
+def claim_single_instance(name=INSTANCE_NAME):
+    """Return a handle to keep while running, or None if another copy holds it."""
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return None
+    return handle
+
+
+def release_single_instance(handle):
+    kernel32.CloseHandle(handle)
