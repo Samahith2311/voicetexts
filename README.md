@@ -4,7 +4,8 @@ Offline voice dictation for Windows. Hold **Right Ctrl**, speak, release. The
 text is pasted into whichever app has focus. Speech is transcribed on your own
 GPU with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
 (`large-v3-turbo`), then tidied by a local language model through
-[Ollama](https://ollama.com/) (`qwen2.5:3b`).
+[Ollama](https://ollama.com/) (`qwen2.5:3b`). It runs in the system tray and
+shows a small indicator while it records.
 
 ## Requirements
 
@@ -77,16 +78,60 @@ Ollama is a separate program with its own network behaviour:
 - To turn off Ollama's cloud features, run `setx OLLAMA_NO_CLOUD 1` and restart
   Ollama. `dictate.py` does not use them.
 
+## Start without a console window
+
+Run these once in PowerShell, from the project folder, to make a desktop
+shortcut:
+
+```powershell
+$here = (Get-Location).Path
+$desktop = [Environment]::GetFolderPath('Desktop')
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desktop\voicetexts.lnk")
+$link.TargetPath = "$here\.venv\Scripts\pythonw.exe"
+$link.Arguments = "`"$here\dictate.py`""
+$link.WorkingDirectory = $here
+$link.Save()
+```
+
+Double-click the shortcut. Run the commands again if you move the project folder.
+Only one copy runs at a time: starting it again does nothing.
+
 ## Use
 
-1. Wait for `Ready.` in the console.
+1. Wait for the tray icon to turn green. Windows may put it behind the `^` arrow
+   next to the clock; drag it onto the taskbar to keep it visible.
 2. Click into the app where you want the text.
 3. Hold Right Ctrl, speak, release.
 
-Press Ctrl+C in the console to quit. Recordings shorter than 0.3 seconds or
-without speech are ignored. Audio stays in memory and is never written to disk.
+Recordings shorter than 0.3 seconds or without speech are ignored. Audio stays
+in memory and is never written to disk.
 
-The console shows the raw text, the cleaned text and the time for each stage:
+| Tray icon | State | Meaning |
+|-----------|-------|---------|
+| Grey | loading | The models are loading. Right Ctrl does nothing yet. |
+| Green | ready | Waiting for you. |
+| Red with a white dot | recording | The microphone is recording. |
+| Orange | processing | Transcribing, cleaning up and pasting. |
+| Purple with `!` | error | Something failed. See the log. |
+
+An error clears when you next record. If the speech model failed to load, the
+error stays until you quit.
+
+While recording and processing, a small label (`● Recording` or `Processing…`)
+sits at the bottom centre of the main screen. It never takes focus, and mouse
+clicks pass through it.
+
+Right-click the tray icon for the menu:
+
+- **Cleanup**: tick to turn cleanup on, untick to turn it off. The choice is
+  remembered.
+- **Quit**: stop the app.
+
+## Run in a console
+
+`.venv\Scripts\python dictate.py` runs the same app with a console, and Ctrl+C
+also quits. The console shows the raw text, the cleaned text and the time for
+each stage:
 
 ```
 Transcribing 4.2s of audio...
@@ -98,6 +143,19 @@ Times:   transcribe 0.91s | cleanup 0.20s | paste 0.31s
 The language is detected automatically. To force one, set `LANGUAGE = "en"` (or
 another code) near the top of `dictate.py`.
 
+## Files and log
+
+The app keeps these in `%LOCALAPPDATA%\voicetexts`:
+
+| File | Contents |
+|------|----------|
+| `settings.json` | The cleanup choice from the tray menu |
+| `voicetexts.log` | Warnings and errors. Rotates at 1 MB, one old copy kept |
+| `crash.log` | Traces of crashes inside native libraries |
+
+Dictated text is never written to the log. For a failure after transcription,
+only the error type and the place in the code are logged.
+
 ## Cleanup
 
 The cleanup step removes filler words and stutters, fixes punctuation and
@@ -108,7 +166,7 @@ Settings near the top of `dictate.py` (restart the app after a change):
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `CLEANUP` | `True` | `False` turns cleanup off and pastes the raw transcript |
+| `CLEANUP` | `True` | Used until you first use the tray menu, which then wins |
 | `CLEANUP_MODEL` | `"qwen2.5:3b"` | The Ollama model to use |
 | `CLEANUP_TIMEOUT_SECONDS` | `3.0` | Longest wait before pasting raw |
 
@@ -139,7 +197,8 @@ free its video memory sooner, run `ollama stop qwen2.5:3b`.
 - Only a **text** clipboard is restored. An image or copied files on the
   clipboard are lost when you dictate.
 - If Windows clipboard history (Win+V) is on, dictated text appears in it.
-- Dictated text is printed in the console window.
+- When run in a console, dictated text is printed there.
+- The indicator may not show over a full-screen game or video.
 - An app running as administrator will not receive the paste, and the hotkey is
   not seen while it has focus, unless `dictate.py` also runs as administrator.
 - The app pastes with Ctrl+V. A program that uses another paste shortcut will
@@ -163,6 +222,12 @@ Cleanup limitations:
 
 ## Troubleshooting
 
+Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
+
+- No tray icon after starting: look behind the `^` arrow, then in the log. If the
+  log says nothing, run the app in a console to see the messages.
+- Cleanup seems to do nothing: the log shows `Cleanup unavailable` or
+  `Cleanup skipped` with the reason.
 - `Library cublas64_12.dll is not found or cannot be loaded`: run the
   `pip install -r requirements.txt` step again inside `.venv`.
 - `DLL load failed` while importing `ctranslate2`: install the Visual C++
@@ -180,6 +245,7 @@ Cleanup limitations:
 
 ```powershell
 .venv\Scripts\python -m unittest test_dictate        # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_app            # needs a desktop session
 .venv\Scripts\python -m unittest test_cleanup_model  # needs Ollama and the model
 ```
 
