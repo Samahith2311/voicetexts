@@ -90,9 +90,10 @@ class LogFileTests(TempFolder):
     def test_runs_without_a_console(self):
         with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
             runtime.ensure_streams()
-            sys.stdout.reconfigure(errors="replace")
-            print("goes nowhere")
-            sys.stderr.write("also nowhere")
+            with sys.stdout, sys.stderr:  # close what ensure_streams opened
+                sys.stdout.reconfigure(errors="replace")
+                print("goes nowhere")
+                sys.stderr.write("also nowhere")
 
 
 class PrivacyTests(unittest.TestCase):
@@ -371,7 +372,8 @@ class MenuActionTests(TempFolder):
         loaded = threading.Event()
         with mock.patch.object(dictate, "CLEANUP", True), \
              mock.patch.object(dictate, "SETTINGS_FILE", path), \
-             mock.patch.object(dictate, "warm_up_cleanup", loaded.set):
+             mock.patch.object(dictate, "warm_up_cleanup", loaded.set), \
+             redirect_stdout(io.StringIO()):
             dictate.toggle_cleanup()
             self.assertFalse(dictate.CLEANUP)
             self.assertEqual(json.loads(path.read_text()), {"cleanup": False})
