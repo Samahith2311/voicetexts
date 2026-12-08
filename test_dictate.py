@@ -272,6 +272,12 @@ class CleanupTests(unittest.TestCase):
     def test_a_leading_no_does_not_count_as_a_correction(self):
         self.assert_raw("no problem at all see you soon", reply="No problem, see you soon.")
 
+    def test_changed_vowel_sign_is_rejected(self):
+        self.assert_raw("मैं घर जाता हूँ", reply="मैं घर जाती हूँ।")
+
+    def test_dropped_percent_sign_is_rejected(self):
+        self.assert_raw("sales went up 50%", reply="Sales went up 50.")
+
     def test_summary_is_rejected(self):
         self.assert_raw(
             "the train was late so I missed the start of the meeting this morning",

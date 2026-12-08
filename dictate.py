@@ -8,6 +8,8 @@ import sysconfig
 import threading
 import time
 import traceback
+import unicodedata
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
@@ -120,8 +122,15 @@ def transcribe(model, audio):
 
 
 def words(text):
-    """The words of text, ignoring case, punctuation and apostrophes."""
-    return re.findall(r"\w+", re.sub(r"['’]", "", text.lower()))
+    """The words of text, ignoring case, punctuation and apostrophes.
+
+    Letters, vowel signs (as in Hindi), digits, symbols and % all count. The
+    regex \\w would miss some of them, hiding a change made by the model.
+    """
+    return "".join(
+        char if char == "%" or unicodedata.category(char)[0] in "LMNS" else " "
+        for char in re.sub(r"['’]", "", text.lower())
+    ).split()
 
 
 def in_order(some, all_words):
