@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local secrets and logs
+.env
+*.log
+
+# Recordings and downloaded models
+*.wav
+models/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
