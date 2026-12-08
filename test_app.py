@@ -1,0 +1,397 @@
+"""Tests for the tray app: settings, log, single copy, tray, indicator, wiring.
+
+The indicator tests create a real window, so they need a Windows desktop session.
+"""
+
+import ctypes
+import io
+import json
+import logging
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+from contextlib import redirect_stderr, redirect_stdout
+from ctypes import wintypes
+from pathlib import Path
+from unittest import mock
+
+import dictate
+import runtime
+import ui
+from test_dictate import FakeModel, FakeOllama, FakeRecorder, audio
+
+HERE = Path(__file__).parent
+
+
+class TempFolder(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+
+class SettingsTests(TempFolder):
+    def test_cleanup_choice_is_remembered(self):
+        path = self.folder / "new" / "settings.json"
+        for choice in (False, True):
+            runtime.save_cleanup(choice, path)
+            self.assertIs(runtime.load_cleanup(not choice, path), choice)
+
+    def test_missing_file_gives_the_default(self):
+        self.assertIs(runtime.load_cleanup(True, self.folder / "none.json"), True)
+
+    def test_damaged_file_gives_the_default(self):
+        path = self.folder / "settings.json"
+        for content in ("{not json", "[]", '{"cleanup": "no"}', "{}"):
+            path.write_text(content, encoding="utf-8")
+            self.assertIs(runtime.load_cleanup(True, path), True, content)
+
+
+class SingleCopyTests(unittest.TestCase):
+    def setUp(self):
+        self.name = f"Local\\voicetexts-test-{uuid.uuid4()}"
+
+    def other_process_can_claim(self):
+        code = f"import runtime; print(runtime.claim_single_instance({self.name!r}) is not None)"
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True, check=True
+        )
+        return result.stdout.strip() == "True"
+
+    def test_a_second_copy_is_refused_until_the_first_ends(self):
+        first = runtime.claim_single_instance(self.name)
+        self.assertIsNotNone(first)
+        self.assertIsNone(runtime.claim_single_instance(self.name))
+        self.assertFalse(self.other_process_can_claim())
+        runtime.release_single_instance(first)
+        self.assertTrue(self.other_process_can_claim())
+
+
+class LogFileTests(TempFolder):
+    def test_warnings_and_unhandled_errors_reach_the_file(self):
+        path = self.folder / "voicetexts.log"
+        code = (
+            "import logging, runtime, sys, threading\n"
+            "from pathlib import Path\n"
+            "runtime.setup_logging(Path(sys.argv[1]))\n"
+            "logging.getLogger('voicetexts').warning('a warning')\n"
+            "t = threading.Thread(target=lambda: 1 / 0); t.start(); t.join()\n"
+            "raise RuntimeError('crashed at the top')\n"
+        )
+        subprocess.run([sys.executable, "-c", code, str(path)], cwd=HERE, capture_output=True)
+        text = path.read_text(encoding="utf-8")
+        for expected in ("a warning", "ZeroDivisionError", "crashed at the top"):
+            self.assertIn(expected, text)
+
+    def test_runs_without_a_console(self):
+        with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+            runtime.ensure_streams()
+            sys.stdout.reconfigure(errors="replace")
+            print("goes nowhere")
+            sys.stderr.write("also nowhere")
+
+
+class PrivacyTests(unittest.TestCase):
+    """Whatever goes wrong, the log must not contain what was dictated."""
+
+    SECRET = "zebra pineapple confidential"
+
+    def logged(self, model, paste=None, **server):
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        root = logging.getLogger()
+        root.addHandler(handler)
+        level = root.level
+        root.setLevel(logging.DEBUG)
+        try:
+            with FakeOllama(**server), \
+                 mock.patch.object(dictate, "paste_text", paste or (lambda text: None)), \
+                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                ok = dictate.process(model, audio(1))
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(level)
+        return ok, stream.getvalue()
+
+    def assert_private(self, log):
+        for word in self.SECRET.split():
+            self.assertNotIn(word, log)
+
+    def test_successful_dictation(self):
+        ok, log = self.logged(FakeModel(self.SECRET), reply=self.SECRET)
+        self.assertTrue(ok)
+        self.assert_private(log)
+
+    def test_refused_reply(self):
+        ok, log = self.logged(FakeModel(self.SECRET), reply=f"{self.SECRET} and more")
+        self.assertTrue(ok)
+        self.assert_private(log)
+
+    def test_ollama_error_is_logged_without_the_text(self):
+        ok, log = self.logged(FakeModel(self.SECRET), status=500, body=b"{}")
+        self.assertTrue(ok)
+        self.assertIn("500", log)
+        self.assert_private(log)
+
+    def test_paste_error_that_quotes_the_text_is_logged_without_it(self):
+        def paste(text):
+            raise OSError(f"cannot paste {text!r}")
+
+        ok, log = self.logged(FakeModel(self.SECRET), paste=paste, reply=self.SECRET)
+        self.assertFalse(ok)
+        self.assertIn("OSError", log)
+        self.assert_private(log)
+
+    def test_transcription_error_keeps_its_message(self):
+        model = mock.Mock()
+        model.transcribe.side_effect = RuntimeError("CUDA out of memory")
+        ok, log = self.logged(model)
+        self.assertFalse(ok)
+        self.assertIn("CUDA out of memory", log)
+
+
+class StatusTests(unittest.TestCase):
+    def setUp(self):
+        self.shown = []
+        self.status = ui.Status(self.shown.append)
+
+    def test_loading_then_ready(self):
+        self.assertEqual(self.status.state, "loading")
+        self.status.loaded()
+        self.assertEqual(self.shown, ["ready"])
+
+    def test_one_dictation(self):
+        self.status.loaded()
+        self.status.set_recording(True)
+        self.status.set_recording(True)  # key repeat
+        self.status.processing_started()
+        self.status.set_recording(False)
+        self.status.processing_done(ok=True)
+        self.assertEqual(self.shown, ["ready", "recording", "processing", "ready"])
+
+    def test_recording_while_still_processing(self):
+        self.status.loaded()
+        self.status.processing_started()
+        self.status.set_recording(True)
+        self.assertEqual(self.status.state, "recording")
+        self.status.processing_started()
+        self.status.set_recording(False)
+        self.status.processing_done(ok=True)
+        self.assertEqual(self.status.state, "processing")
+        self.status.processing_done(ok=True)
+        self.assertEqual(self.status.state, "ready")
+
+    def test_error_stays_until_the_next_recording(self):
+        self.status.loaded()
+        self.status.processing_started()
+        self.status.processing_done(ok=False)
+        self.status.set_recording(False)
+        self.assertEqual(self.status.state, "error")
+        self.status.set_recording(True)
+        self.status.set_recording(False)
+        self.assertEqual(self.status.state, "ready")
+
+    def test_load_failure(self):
+        self.status.error()
+        self.assertEqual(self.status.state, "error")
+
+
+user32 = ctypes.WinDLL("user32")
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+user32.IsWindow.argtypes = (wintypes.HWND,)
+user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+
+
+def wait_for(condition, seconds=2.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class IndicatorTests(unittest.TestCase):
+    def setUp(self):
+        self.indicator = ui.Indicator()
+        self.addCleanup(self.indicator.close)
+
+    def visible(self):
+        return bool(user32.IsWindowVisible(self.indicator.hwnd))
+
+    def test_shown_only_while_recording_and_processing(self):
+        self.assertFalse(self.visible())
+        for state, expected in (
+            ("recording", True), ("processing", True), ("ready", False),
+            ("recording", True), ("error", False), ("loading", False),
+        ):
+            self.indicator.show(state)
+            self.assertTrue(wait_for(lambda: self.visible() == expected), state)
+
+    def test_never_takes_focus(self):
+        before = user32.GetForegroundWindow()
+        for state in ("recording", "processing", "ready", "recording"):
+            self.indicator.show(state)
+            time.sleep(0.1)
+            self.assertNotEqual(user32.GetForegroundWindow(), self.indicator.hwnd)
+        self.assertEqual(user32.GetForegroundWindow(), before)
+
+    def test_is_on_top_unclickable_and_not_in_the_taskbar(self):
+        style = user32.GetWindowLongW(self.indicator.hwnd, -20)  # GWL_EXSTYLE
+        for name, flag in (
+            ("topmost", 0x8), ("click-through", 0x20), ("tool window", 0x80),
+            ("layered", 0x80000), ("no activate", 0x08000000),
+        ):
+            self.assertTrue(style & flag, name)
+
+    def test_sits_near_the_bottom_centre_of_the_screen(self):
+        self.indicator.show("recording")
+        self.assertTrue(wait_for(self.visible))
+        window, area = wintypes.RECT(), wintypes.RECT()
+        user32.GetWindowRect(self.indicator.hwnd, ctypes.byref(window))
+        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # SPI_GETWORKAREA
+        self.assertLessEqual(window.bottom, area.bottom)
+        self.assertGreater(window.top, area.top + (area.bottom - area.top) * 0.75)
+        centre = (window.left + window.right) / 2
+        self.assertAlmostEqual(centre, (area.left + area.right) / 2, delta=3)
+
+    def test_close_destroys_the_window(self):
+        hwnd = self.indicator.hwnd
+        self.indicator.close()
+        self.assertFalse(user32.IsWindow(hwnd))
+
+
+class TrayTests(unittest.TestCase):
+    def setUp(self):
+        self.cleanup, self.quits = True, 0
+
+        def toggle():
+            self.cleanup = not self.cleanup
+
+        def quit_app():
+            self.quits += 1
+
+        self.tray = ui.Tray(lambda: self.cleanup, toggle, quit_app)
+
+    def test_each_state_looks_different_and_is_named(self):
+        seen = set()
+        for state in ("loading", "ready", "recording", "processing", "error"):
+            self.tray.show(state)
+            self.assertIn(state, self.tray.icon.title)
+            seen.add(self.tray.icon.icon.tobytes())
+        self.assertEqual(len(seen), 5)
+
+    def test_menu_has_only_the_cleanup_switch_and_quit(self):
+        cleanup, quit_item = self.tray.icon.menu.items
+        self.assertEqual((cleanup.text, quit_item.text), ("Cleanup", "Quit"))
+        self.assertTrue(cleanup.checked)
+        cleanup(self.tray.icon)
+        self.assertFalse(self.cleanup)
+        self.assertFalse(cleanup.checked)
+        quit_item(self.tray.icon)
+        self.assertEqual(self.quits, 1)
+
+
+class LaterWorker:
+    """Holds submitted jobs until the test runs them."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, job, *args):
+        self.jobs.append((job, args))
+
+    def run_all(self):
+        jobs, self.jobs = self.jobs, []
+        for job, args in jobs:
+            job(*args)
+
+
+class AppTests(unittest.TestCase):
+    def setUp(self):
+        self.shown, self.worker, self.recorder = [], LaterWorker(), FakeRecorder()
+        self.app = dictate.App(self.recorder, ui.Status(self.shown.append), self.worker)
+        self.enterContext(redirect_stdout(io.StringIO()))
+
+    def dictate_once(self):
+        self.app.handle("key", True)
+        self.app.handle("key", True)
+        self.app.handle("key", False)
+
+    def test_states_through_one_dictation(self):
+        self.app.handle("ready", "model")
+        with mock.patch.object(dictate, "process", return_value=True) as process:
+            self.dictate_once()
+            self.worker.run_all()
+        process.assert_called_once_with("model", "audio")
+        self.assertEqual(self.shown, ["ready", "recording", "processing", "ready"])
+
+    def test_keys_do_nothing_until_the_model_is_ready(self):
+        self.dictate_once()
+        self.assertEqual((self.recorder.starts, self.shown), (0, []))
+
+    def test_load_failure_shows_error_and_ignores_keys(self):
+        self.app.handle("failed")
+        self.dictate_once()
+        self.assertEqual((self.recorder.starts, self.shown), (0, ["error"]))
+
+    def test_microphone_error_shows_error_and_carries_on(self):
+        self.app.handle("ready", "model")
+        with mock.patch.object(self.recorder, "start", side_effect=OSError("no microphone")), \
+             self.assertLogs("voicetexts", "ERROR"):
+            self.assertTrue(self.app.handle("key", True))
+        self.assertEqual(self.shown, ["ready", "error"])
+        self.app.handle("key", True)
+        self.assertEqual(self.shown[-1], "recording")
+
+    def test_failed_dictation_shows_error(self):
+        self.app.handle("ready", "model")
+        with mock.patch.object(dictate, "process", return_value=False):
+            self.dictate_once()
+            self.worker.run_all()
+        self.assertEqual(self.shown[-1], "error")
+
+    def test_quit_stops_a_recording_in_progress(self):
+        self.app.handle("ready", "model")
+        self.app.handle("key", True)
+        self.assertFalse(self.app.handle("quit"))
+        self.assertFalse(self.recorder.recording)
+        self.assertEqual(self.worker.jobs, [])
+
+
+class MenuActionTests(TempFolder):
+    def test_switching_cleanup_saves_it_and_loads_the_model_when_turned_on(self):
+        path = self.folder / "settings.json"
+        loaded = threading.Event()
+        with mock.patch.object(dictate, "CLEANUP", True), \
+             mock.patch.object(dictate, "SETTINGS_FILE", path), \
+             mock.patch.object(dictate, "warm_up_cleanup", loaded.set):
+            dictate.toggle_cleanup()
+            self.assertFalse(dictate.CLEANUP)
+            self.assertEqual(json.loads(path.read_text()), {"cleanup": False})
+            self.assertFalse(loaded.is_set())
+            dictate.toggle_cleanup()
+            self.assertTrue(dictate.CLEANUP)
+            self.assertEqual(json.loads(path.read_text()), {"cleanup": True})
+            self.assertTrue(loaded.wait(2))
+
+    def test_second_copy_leaves_without_loading_anything(self):
+        output = io.StringIO()
+        with mock.patch.object(dictate.runtime, "claim_single_instance", return_value=None), \
+             mock.patch.object(dictate, "load_model") as load_model, \
+             mock.patch.object(dictate.ui, "Tray") as tray, \
+             redirect_stdout(output):
+            dictate.main()
+        load_model.assert_not_called()
+        tray.assert_not_called()
+        self.assertIn("already running", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
