@@ -266,7 +266,7 @@ class Indicator:
             self.hwnd = CreateWindowEx(
                 EX_STYLE, name, "voicetexts", WS_POPUP, 0, 0, 0, 0, None, None, instance, None
             )
-            SetLayeredWindowAttributes(self.hwnd, 0, 235, 0x2)  # slightly see-through
+            SetLayeredWindowAttributes(self.hwnd, 0, 255, 0x2)  # opaque; needed to show
         finally:
             ready.set()
         message = wintypes.MSG()
