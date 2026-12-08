@@ -74,7 +74,9 @@ CLEANUP_EXAMPLES = [
 FILLERS = re.compile(
     r"\b(um+|uh+|er|erm|ah|hm+|like|so|well|okay|basically|actually|literally|you know|i mean)\b"
 )
-CORRECTIONS = re.compile(r"\b(no|sorry|i mean|actually|scratch that|wait|rather|make that)\b")
+CORRECTIONS = re.compile(
+    r"\b(no|sorry|i mean|i meant|actually|scratch that|wait|rather|make that)\b"
+)
 
 
 def add_cuda_dlls():
@@ -122,22 +124,29 @@ def words(text):
     return re.findall(r"\w+", re.sub(r"['’]", "", text.lower()))
 
 
-def is_faithful(raw, cleaned):
-    """True if cleaned only drops words from raw, and not too many of them.
+def in_order(some, all_words):
+    """True if every word of some appears in all_words, in the same order."""
+    remaining = iter(all_words)
+    return all(word in remaining for word in some)
 
-    A small model sometimes answers or obeys the dictation despite the prompt.
-    An answer adds or reorders words, and a summary drops most of them.
+
+def is_faithful(raw, cleaned):
+    """True if cleaned only removes what a cleanup may remove from raw.
+
+    A small model sometimes answers, obeys or shortens the dictation despite the
+    prompt. No word may be added or moved. Without a correction word, only
+    fillers and stutters may go. With one, most of the text must still remain.
     """
     spoken, kept = words(raw), words(cleaned)
     if len(kept) > 1 and cleaned.isupper() and not raw.isupper():
         return False  # it obeyed a dictated request to shout
-    remaining = iter(spoken)
-    if not kept or not all(word in remaining for word in kept):  # keeps the order
+    if not kept or not in_order(kept, spoken):
         return False
     sentence = " ".join(spoken)
-    meaningful = sum(1 for _ in groupby(words(FILLERS.sub(" ", sentence))))  # no stutters
-    minimum = 0.3 if CORRECTIONS.search(sentence) else 0.7
-    return len(kept) >= minimum * meaningful
+    meaningful = [word for word, _ in groupby(words(FILLERS.sub(" ", sentence)))]  # no stutters
+    if CORRECTIONS.search(sentence):
+        return len(kept) >= 0.3 * len(meaningful)
+    return in_order(meaningful, kept)
 
 
 def ask_ollama(text, timeout=30):

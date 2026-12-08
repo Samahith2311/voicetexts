@@ -260,6 +260,15 @@ class CleanupTests(unittest.TestCase):
     def test_accepts_capitals_that_were_already_spoken_that_way(self):
         self.assert_accepted("OK", "OK.")
 
+    def test_dropping_a_not_is_rejected(self):
+        self.assert_raw("the report is not ready yet", reply="The report is ready yet.")
+
+    def test_dropping_any_word_without_a_correction_is_rejected(self):
+        self.assert_raw(
+            "the server went down at around midnight",
+            reply="The server went down around midnight.",
+        )
+
     def test_summary_is_rejected(self):
         self.assert_raw(
             "the train was late so I missed the start of the meeting this morning",
