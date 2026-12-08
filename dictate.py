@@ -144,7 +144,7 @@ def is_faithful(raw, cleaned):
         return False
     sentence = " ".join(spoken)
     meaningful = [word for word, _ in groupby(words(FILLERS.sub(" ", sentence)))]  # no stutters
-    if CORRECTIONS.search(sentence):
+    if CORRECTIONS.search(sentence, 1):  # from 1: a correction needs words before it
         return len(kept) >= 0.3 * len(meaningful)
     return in_order(meaningful, kept)
 
