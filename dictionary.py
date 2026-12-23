@@ -1,0 +1,42 @@
+"""The personal dictionary: words to spell right and fixes for misheard ones.
+
+Its contents are private. Never give them to the logger.
+"""
+
+import logging
+
+import runtime
+
+DICTIONARY_FILE = runtime.DATA_DIR / "dictionary.txt"
+ARROW = "->"
+MAX_LINE = 100  # a longer line is not a name or a term
+
+log = logging.getLogger("voicetexts")
+
+
+def parse_line(line):
+    """Return (heard or None, term) for a usable line, or None for any other."""
+    try:
+        text = line.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        return None
+    if not text or text.startswith("#") or len(text) > MAX_LINE or not text.isprintable():
+        return None
+    parts = [part.strip() for part in text.split(ARROW)]
+    if len(parts) > 2 or not all(parts):
+        return None
+    return (parts[0] if len(parts) == 2 else None), parts[-1]
+
+
+def load(path=DICTIONARY_FILE):
+    """Return (terms, [(heard, correct)]). Bad lines and a missing file are skipped."""
+    try:
+        lines = path.read_bytes().splitlines()
+    except FileNotFoundError:
+        return [], []
+    except OSError as error:
+        log.warning("Cannot read the dictionary (%s)", type(error).__name__)
+        return [], []
+    entries = [entry for entry in map(parse_line, lines) if entry]
+    terms = list(dict.fromkeys(term for _, term in entries))  # no repeats, same order
+    return terms, [(heard, term) for heard, term in entries if heard]
