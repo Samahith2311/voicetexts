@@ -134,7 +134,8 @@ def transcribe(model, audio, terms=()):
         language=LANGUAGE,
         vad_filter=True,  # drops silence, which Whisper would otherwise invent text for
         condition_on_previous_text=False,
-        hotwords=dictionary.hint(terms) or None,  # words to spell this way
+        # Words to spell this way. Without the full stop Whisper often drops its own.
+        hotwords=f"{dictionary.hint(terms)}." if terms else None,
     )
     return "".join(segment.text for segment in segments).strip()
 

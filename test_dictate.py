@@ -90,7 +90,7 @@ class TranscribeTests(unittest.TestCase):
     def test_gives_the_dictionary_terms_to_whisper_as_a_hint(self):
         model = FakeModel()
         dictate.transcribe(model, audio(1), ["Supabase", "Claude Code"])
-        self.assertEqual(model.calls[0]["hotwords"], "Supabase, Claude Code")
+        self.assertEqual(model.calls[0]["hotwords"], "Supabase, Claude Code.")
 
     def test_gives_no_hint_without_terms(self):
         model = FakeModel()
@@ -383,7 +383,7 @@ class ProcessTests(unittest.TestCase):
         self.dictionary.write_text("super base -> Supabase\n", encoding="utf-8")
         model = FakeModel("open super base")
         pasted, _ = self.run_process("", model, reply="Open Supabase.")
-        self.assertEqual(model.calls[0]["hotwords"], "Supabase")
+        self.assertEqual(model.calls[0]["hotwords"], "Supabase.")
         request = self.ollama.requests[0]
         self.assertIn("open Supabase", request["messages"][-1]["content"])
         self.assertIn("Supabase.", request["messages"][0]["content"])
