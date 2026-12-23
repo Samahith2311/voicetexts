@@ -4,6 +4,8 @@ Its contents are private. Never give them to the logger.
 """
 
 import logging
+import re
+import unicodedata
 
 import runtime
 
@@ -53,6 +55,26 @@ def parse_line(line):
     if len(parts) > 2 or not all(parts):
         return None
     return (parts[0] if len(parts) == 2 else None), parts[-1]
+
+
+def replace(text, replacements):
+    """Swap each heard phrase, as whole words in any capitals, for its correct form."""
+    if not replacements:
+        return text
+    # One pass, longest first: a result is never replaced again.
+    ordered = sorted(replacements, key=lambda pair: len(pair[0]), reverse=True)
+    pattern = "|".join(
+        rf"((?<!\w){r'\s+'.join(map(re.escape, heard.split()))}(?!\w))" for heard, _ in ordered
+    )
+
+    def swap(match):
+        # \w misses vowel signs (as in Hindi): a mark next door means mid-word.
+        neighbours = text[max(match.start() - 1, 0):match.start()] + text[match.end():][:1]
+        if any(unicodedata.category(char)[0] == "M" for char in neighbours):
+            return match[0]
+        return ordered[match.lastindex - 1][1]
+
+    return re.sub(pattern, swap, text, flags=re.IGNORECASE)
 
 
 def load(path=DICTIONARY_FILE):

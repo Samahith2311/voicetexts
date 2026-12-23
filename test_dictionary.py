@@ -69,5 +69,34 @@ class CreateTests(TempDictionary):
             dictionary.create(self.path)
 
 
+class ReplaceTests(unittest.TestCase):
+    def check(self, text, expected, *replacements):
+        self.assertEqual(dictionary.replace(text, list(replacements)), expected)
+
+    def test_replaces_whatever_the_capitals_and_keeps_the_punctuation(self):
+        self.check(
+            "Super base, then super  BASE.", "Supabase, then Supabase.",
+            ("super base", "Supabase"),
+        )
+
+    def test_replaces_whole_words_only(self):
+        self.check("a cat concatenates cats", "a dog concatenates cats", ("cat", "dog"))
+
+    def test_does_not_split_a_word_at_a_vowel_sign(self):
+        self.check("की क", "की ख", ("क", "ख"))
+
+    def test_the_longest_phrase_wins_and_results_are_not_replaced_again(self):
+        self.check(
+            "cloud code in the cloud", "Claude Code in the sky",
+            ("cloud", "sky"), ("cloud code", "Claude Code"), ("sky", "sea"),
+        )
+
+    def test_both_sides_are_taken_literally(self):
+        self.check("see (sharp) now", r"see C\1# now", ("(sharp)", r"C\1#"))
+
+    def test_no_replacements_leaves_the_text_alone(self):
+        self.check("hello", "hello")
+
+
 if __name__ == "__main__":
     unittest.main()
