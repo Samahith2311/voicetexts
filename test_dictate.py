@@ -6,17 +6,31 @@ import json
 import os
 import select
 import socket
+import tempfile
 import threading
 import time
 import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 
 import dictate
+
+
+def temp_dictionary(test, content=""):
+    """Point the app at a throwaway dictionary, never the user's own."""
+    folder = tempfile.TemporaryDirectory()
+    test.addCleanup(folder.cleanup)
+    path = Path(folder.name) / "dictionary.txt"
+    path.write_text(content, encoding="utf-8")
+    patch = mock.patch.object(dictate, "DICTIONARY_FILE", path)
+    patch.start()
+    test.addCleanup(patch.stop)
+    return path
 
 
 def audio(seconds):
@@ -321,6 +335,16 @@ class CleanupTests(unittest.TestCase):
 
 
 class WarmUpTests(unittest.TestCase):
+    def setUp(self):
+        self.dictionary = temp_dictionary(self, "Supabase\n")
+
+    def test_sends_the_same_prompt_as_a_real_request(self):
+        with FakeOllama(reply="Hello.") as ollama, contextlib.redirect_stdout(io.StringIO()):
+            dictate.warm_up_cleanup()
+            dictate.clean_up("hello", ["Supabase"])
+        warm, real = ollama.requests
+        self.assertEqual(warm["messages"][0], real["messages"][0])
+
     def test_loads_the_model_with_the_same_settings_as_a_real_request(self):
         with FakeOllama(reply="Hello.") as ollama, contextlib.redirect_stdout(io.StringIO()):
             dictate.warm_up_cleanup()
@@ -344,13 +368,43 @@ class WarmUpTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
-    def run_process(self, spoken, **server):
+    def setUp(self):
+        self.dictionary = temp_dictionary(self)
+
+    def run_process(self, spoken, model=None, **server):
         pasted, output = [], io.StringIO()
-        with FakeOllama(**server), \
+        with FakeOllama(**server) as self.ollama, \
              mock.patch.object(dictate, "paste_text", pasted.append), \
              contextlib.redirect_stdout(output):
-            dictate.process(FakeModel(spoken), audio(1))
+            dictate.process(model or FakeModel(spoken), audio(1))
         return pasted, output.getvalue()
+
+    def test_uses_the_dictionary_for_the_hint_the_replacement_and_the_cleanup(self):
+        self.dictionary.write_text("super base -> Supabase\n", encoding="utf-8")
+        model = FakeModel("open super base")
+        pasted, _ = self.run_process("", model, reply="Open Supabase.")
+        self.assertEqual(model.calls[0]["hotwords"], "Supabase")
+        request = self.ollama.requests[0]
+        self.assertIn("open Supabase", request["messages"][-1]["content"])
+        self.assertIn("Supabase.", request["messages"][0]["content"])
+        self.assertEqual(pasted, ["Open Supabase."])
+
+    def test_replaces_even_when_cleanup_is_off(self):
+        self.dictionary.write_text("super base -> Supabase\n", encoding="utf-8")
+        with mock.patch.object(dictate, "CLEANUP", False):
+            pasted, _ = self.run_process("open super base")
+        self.assertEqual(pasted, ["open Supabase"])
+
+    def test_picks_up_an_edited_file_without_a_restart(self):
+        with mock.patch.object(dictate, "CLEANUP", False):
+            self.assertEqual(self.run_process("ver sell")[0], ["ver sell"])
+            self.dictionary.write_text("ver sell -> Vercel\n", encoding="utf-8")
+            self.assertEqual(self.run_process("ver sell")[0], ["Vercel"])
+
+    def test_carries_on_when_the_file_is_missing(self):
+        self.dictionary.unlink()
+        with mock.patch.object(dictate, "CLEANUP", False):
+            self.assertEqual(self.run_process("hello")[0], ["hello"])
 
     def test_pastes_cleaned_text_and_prints_both_texts_and_stage_times(self):
         pasted, output = self.run_process("um hello there", reply="Hello there.")

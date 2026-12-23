@@ -17,12 +17,13 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from ctypes import wintypes
 from pathlib import Path
+from queue import Queue
 from unittest import mock
 
 import dictate
 import runtime
 import ui
-from test_dictate import FakeModel, FakeOllama, FakeRecorder, audio
+from test_dictate import FakeModel, FakeOllama, FakeRecorder, audio, temp_dictionary
 
 HERE = Path(__file__).parent
 
@@ -100,6 +101,10 @@ class PrivacyTests(unittest.TestCase):
     """Whatever goes wrong, the log must not contain what was dictated."""
 
     SECRET = "zebra pineapple confidential"
+    TERM = "Quetzalcoatl"
+
+    def setUp(self):
+        temp_dictionary(self, f"mango sorbet -> {self.TERM}\n")
 
     def logged(self, model, paste=None, **server):
         stream = io.StringIO()
@@ -119,7 +124,7 @@ class PrivacyTests(unittest.TestCase):
         return ok, stream.getvalue()
 
     def assert_private(self, log):
-        for word in self.SECRET.split():
+        for word in [*self.SECRET.split(), self.TERM, "mango", "sorbet"]:
             self.assertNotIn(word, log)
 
     def test_successful_dictation(self):
@@ -145,6 +150,14 @@ class PrivacyTests(unittest.TestCase):
         ok, log = self.logged(FakeModel(self.SECRET), paste=paste, reply=self.SECRET)
         self.assertFalse(ok)
         self.assertIn("OSError", log)
+        self.assert_private(log)
+
+    def test_transcription_error_that_quotes_a_term_is_logged_without_it(self):
+        model = mock.Mock()
+        model.transcribe.side_effect = ValueError(f"bad hint {self.TERM!r}")
+        ok, log = self.logged(model)
+        self.assertFalse(ok)
+        self.assertIn("ValueError", log)
         self.assert_private(log)
 
     def test_transcription_error_keeps_its_message(self):
@@ -367,6 +380,15 @@ class AppTests(unittest.TestCase):
 
 
 class MenuActionTests(TempFolder):
+    def test_loading_creates_the_dictionary(self):
+        path = self.folder / "dictionary.txt"
+        with mock.patch.object(dictate, "DICTIONARY_FILE", path), \
+             mock.patch.object(dictate, "load_model"), \
+             mock.patch.object(dictate, "warm_up_cleanup"), \
+             redirect_stdout(io.StringIO()):
+            dictate.load_in_background(Queue())
+        self.assertIn("Supabase", path.read_text(encoding="utf-8"))
+
     def test_switching_cleanup_saves_it_and_loads_the_model_when_turned_on(self):
         path = self.folder / "settings.json"
         loaded = threading.Event()

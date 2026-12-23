@@ -42,6 +42,7 @@ import ui
 log = logging.getLogger("voicetexts")  # never give it dictated text
 
 SETTINGS_FILE = runtime.SETTINGS_FILE
+DICTIONARY_FILE = dictionary.DICTIONARY_FILE
 MODEL_NAME = "large-v3-turbo"
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
@@ -243,7 +244,8 @@ def warm_up_cleanup():
         return
     print(f"Loading {CLEANUP_MODEL} in Ollama...")
     try:
-        ask_ollama("hello", timeout=120)
+        # With the terms, so Ollama has already read the prompt real requests use.
+        ask_ollama("hello", timeout=120, terms=dictionary.load(DICTIONARY_FILE)[0])
     except Exception as error:
         print(f"Cleanup unavailable ({error}). Pasting the raw transcript until Ollama works.")
         log.warning("Cleanup unavailable: %s", error)
@@ -312,17 +314,18 @@ def handle_key(pressed, recorder, on_audio):
 
 def process(model, audio):
     """Transcribe, clean up and paste. Return False if something went wrong."""
-    raw = ""
+    raw, terms = "", []
     try:
         seconds = len(audio) / SAMPLE_RATE
         print(f"Transcribing {seconds:.1f}s of audio...")
         started = time.perf_counter()
-        raw = transcribe(model, audio)
+        terms, replacements = dictionary.load(DICTIONARY_FILE)  # picks up any edits
+        raw = dictionary.replace(transcribe(model, audio, terms), replacements)
         transcribed = time.perf_counter()
         if not raw:
             print(f"Ignored: too short or silent ({transcribed - started:.2f}s).")
             return True
-        text, problem = clean_up(raw)
+        text, problem = clean_up(raw, terms)
         cleaned = time.perf_counter()
         print(f"Raw:     {raw}")
         if problem:
@@ -338,7 +341,10 @@ def process(model, audio):
         return True
     except Exception as error:  # a worker thread would otherwise swallow the error
         traceback.print_exc()  # console only
-        if raw:  # the message could quote the dictation, so log only where it failed
+        # The message could quote the dictation or the dictionary: then log only
+        # where it failed.
+        message = "".join(traceback.format_exception(error)).lower()
+        if raw or any(term.lower() in message for term in terms):
             frames = "".join(traceback.format_tb(error.__traceback__))
             log.error("Dictation failed: %s\n%s", type(error).__name__, frames)
         else:
@@ -393,6 +399,7 @@ class App:
 
 def load_in_background(events):
     """Load the models off the main thread, so that Quit works meanwhile."""
+    dictionary.create(DICTIONARY_FILE)
     try:
         print(f"Loading {MODEL_NAME} on the GPU...")
         started = time.perf_counter()
