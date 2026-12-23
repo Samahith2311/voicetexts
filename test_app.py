@@ -283,15 +283,18 @@ class IndicatorTests(unittest.TestCase):
 
 class TrayTests(unittest.TestCase):
     def setUp(self):
-        self.cleanup, self.quits = True, 0
+        self.cleanup, self.edits, self.quits = True, 0, 0
 
         def toggle():
             self.cleanup = not self.cleanup
 
+        def edit_dictionary():
+            self.edits += 1
+
         def quit_app():
             self.quits += 1
 
-        self.tray = ui.Tray(lambda: self.cleanup, toggle, quit_app)
+        self.tray = ui.Tray(lambda: self.cleanup, toggle, edit_dictionary, quit_app)
 
     def test_each_state_looks_different_and_is_named(self):
         seen = set()
@@ -301,9 +304,13 @@ class TrayTests(unittest.TestCase):
             seen.add(self.tray.icon.icon.tobytes())
         self.assertEqual(len(seen), 5)
 
-    def test_menu_has_only_the_cleanup_switch_and_quit(self):
-        cleanup, quit_item = self.tray.icon.menu.items
-        self.assertEqual((cleanup.text, quit_item.text), ("Cleanup", "Quit"))
+    def test_menu_has_the_cleanup_switch_the_dictionary_and_quit(self):
+        cleanup, edit, quit_item = self.tray.icon.menu.items
+        self.assertEqual(
+            (cleanup.text, edit.text, quit_item.text), ("Cleanup", "Edit dictionary", "Quit")
+        )
+        edit(self.tray.icon)
+        self.assertEqual(self.edits, 1)
         self.assertTrue(cleanup.checked)
         cleanup(self.tray.icon)
         self.assertFalse(self.cleanup)
@@ -380,6 +387,20 @@ class AppTests(unittest.TestCase):
 
 
 class MenuActionTests(TempFolder):
+    def test_edit_dictionary_opens_the_file_creating_it_if_needed(self):
+        path = self.folder / "dictionary.txt"
+        with mock.patch.object(dictate, "DICTIONARY_FILE", path), \
+             mock.patch.object(dictate.os, "startfile") as opened:
+            dictate.edit_dictionary()
+        opened.assert_called_once_with(path)
+        self.assertTrue(path.is_file())
+
+    def test_a_file_that_cannot_be_opened_is_logged(self):
+        with mock.patch.object(dictate, "DICTIONARY_FILE", self.folder / "dictionary.txt"), \
+             mock.patch.object(dictate.os, "startfile", side_effect=OSError("no editor")), \
+             redirect_stdout(io.StringIO()), self.assertLogs("voicetexts", "ERROR"):
+            dictate.edit_dictionary()
+
     def test_loading_creates_the_dictionary(self):
         path = self.folder / "dictionary.txt"
         with mock.patch.object(dictate, "DICTIONARY_FILE", path), \

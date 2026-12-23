@@ -427,6 +427,16 @@ def toggle_cleanup():
         threading.Thread(target=warm_up_cleanup, daemon=True).start()
 
 
+def edit_dictionary():
+    """Tray menu action: open the dictionary in the default text editor."""
+    dictionary.create(DICTIONARY_FILE)
+    try:
+        os.startfile(DICTIONARY_FILE)
+    except OSError:
+        print(f"Could not open {DICTIONARY_FILE}")
+        log.exception("Could not open the dictionary")
+
+
 def main():
     global CLEANUP
     instance = runtime.claim_single_instance()
@@ -440,7 +450,9 @@ def main():
     # The keyboard hook and the tray menu must return fast, so they only queue events.
     events = Queue()
     indicator = ui.Indicator()
-    tray = ui.Tray(lambda: CLEANUP, toggle_cleanup, lambda: events.put(("quit", None)))
+    tray = ui.Tray(
+        lambda: CLEANUP, toggle_cleanup, edit_dictionary, lambda: events.put(("quit", None))
+    )
 
     def show(state):
         tray.show(state)

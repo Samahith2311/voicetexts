@@ -80,12 +80,13 @@ def icon_image(state):
 
 
 class Tray:
-    def __init__(self, cleanup_enabled, toggle_cleanup, quit_app):
+    def __init__(self, cleanup_enabled, toggle_cleanup, edit_dictionary, quit_app):
         self._images = {state: icon_image(state) for state in COLOURS}
         menu = pystray.Menu(
             pystray.MenuItem(
                 "Cleanup", lambda: toggle_cleanup(), checked=lambda item: cleanup_enabled()
             ),
+            pystray.MenuItem("Edit dictionary", lambda: edit_dictionary()),
             pystray.MenuItem("Quit", lambda: quit_app()),
         )
         self.icon = pystray.Icon("voicetexts", menu=menu)
