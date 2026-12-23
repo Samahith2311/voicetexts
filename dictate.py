@@ -36,6 +36,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
 from pynput import keyboard
 
+import dictionary
 import ui
 
 log = logging.getLogger("voicetexts")  # never give it dictated text
@@ -123,7 +124,7 @@ def load_model():
     return model
 
 
-def transcribe(model, audio):
+def transcribe(model, audio, terms=()):
     """Return the spoken text, or "" if the audio is too short or has no speech."""
     if len(audio) < MIN_SECONDS * SAMPLE_RATE:
         return ""
@@ -132,6 +133,7 @@ def transcribe(model, audio):
         language=LANGUAGE,
         vad_filter=True,  # drops silence, which Whisper would otherwise invent text for
         condition_on_previous_text=False,
+        hotwords=dictionary.hint(terms) or None,  # words to spell this way
     )
     return "".join(segment.text for segment in segments).strip()
 

@@ -12,6 +12,7 @@ import runtime
 DICTIONARY_FILE = runtime.DATA_DIR / "dictionary.txt"
 ARROW = "->"
 MAX_LINE = 100  # a longer line is not a name or a term
+MAX_HINT = 600  # characters of terms given to each model, to leave room for speech
 
 STARTER = """\
 # voicetexts dictionary: one term per line, spelled the way you want it.
@@ -55,6 +56,14 @@ def parse_line(line):
     if len(parts) > 2 or not all(parts):
         return None
     return (parts[0] if len(parts) == 2 else None), parts[-1]
+
+
+def hint(terms):
+    """The terms as one comma-separated list, as many as fit in MAX_HINT."""
+    text = ", ".join(terms)
+    if len(text) <= MAX_HINT:
+        return text
+    return text[:MAX_HINT + 1].rpartition(",")[0]
 
 
 def replace(text, replacements):

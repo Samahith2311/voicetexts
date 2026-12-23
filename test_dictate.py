@@ -73,6 +73,16 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(dictate.transcribe(model, audio(1)), "")
         self.assertTrue(model.calls[0]["vad_filter"])
 
+    def test_gives_the_dictionary_terms_to_whisper_as_a_hint(self):
+        model = FakeModel()
+        dictate.transcribe(model, audio(1), ["Supabase", "Claude Code"])
+        self.assertEqual(model.calls[0]["hotwords"], "Supabase, Claude Code")
+
+    def test_gives_no_hint_without_terms(self):
+        model = FakeModel()
+        dictate.transcribe(model, audio(1))
+        self.assertIsNone(model.calls[0]["hotwords"])
+
 
 class PasteTests(unittest.TestCase):
     def test_pastes_the_new_text_then_restores_the_old_clipboard(self):

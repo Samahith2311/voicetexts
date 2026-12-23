@@ -98,5 +98,17 @@ class ReplaceTests(unittest.TestCase):
         self.check("hello", "hello")
 
 
+class HintTests(unittest.TestCase):
+    def test_lists_the_terms(self):
+        self.assertEqual(dictionary.hint(["VTU", "Claude Code"]), "VTU, Claude Code")
+        self.assertEqual(dictionary.hint([]), "")
+
+    def test_a_long_list_is_cut_between_terms(self):
+        hint = dictionary.hint([f"term{number:03}" for number in range(500)])
+        self.assertLessEqual(len(hint), dictionary.MAX_HINT)
+        self.assertTrue(hint.startswith("term000, term001"))
+        self.assertRegex(hint, r"term\d{3}$")
+
+
 if __name__ == "__main__":
     unittest.main()
