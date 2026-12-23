@@ -175,9 +175,12 @@ def is_faithful(raw, cleaned):
     return in_order(meaningful, kept)
 
 
-def ask_ollama(text, timeout=30):
+def ask_ollama(text, timeout=30, terms=()):
     """Ask the local model to clean up text. Raises on any failure."""
-    messages = [{"role": "system", "content": CLEANUP_PROMPT}]
+    prompt = CLEANUP_PROMPT
+    if terms:
+        prompt += f"\nKeep these spellings exactly: {dictionary.hint(terms)}."
+    messages = [{"role": "system", "content": prompt}]
     for spoken, cleaned in CLEANUP_EXAMPLES:
         messages.append({"role": "user", "content": CLEANUP_REQUEST.format(spoken)})
         messages.append({"role": "assistant", "content": cleaned})
@@ -203,7 +206,7 @@ def ask_ollama(text, timeout=30):
     return answer["message"]["content"].strip()
 
 
-def clean_up(raw):
+def clean_up(raw, terms=()):
     """Return (cleaned text, None), or (raw, why the cleanup was not used)."""
     if not CLEANUP:
         return raw, "cleanup is off"
@@ -211,7 +214,7 @@ def clean_up(raw):
 
     def request():
         try:
-            result["reply"] = ask_ollama(raw)
+            result["reply"] = ask_ollama(raw, terms=terms)
         except Exception as error:  # every failure means: paste the raw text
             result["error"] = error
 

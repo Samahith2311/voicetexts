@@ -216,6 +216,20 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(request["messages"][0]["role"], "system")
         self.assertIn("hello", request["messages"][-1]["content"])
 
+    def test_tells_the_model_to_keep_the_dictionary_spellings(self):
+        with FakeOllama(reply="Hello.") as ollama:
+            dictate.clean_up("hello", ["Supabase", "Claude Code"])
+        prompt = ollama.requests[0]["messages"][0]["content"]
+        self.assertTrue(prompt.startswith(dictate.CLEANUP_PROMPT))
+        self.assertIn("Keep these spellings exactly", prompt)
+        self.assertIn("Supabase, Claude Code", prompt)
+
+    def test_prompt_is_unchanged_without_terms(self):
+        with FakeOllama(reply="Hello.") as ollama:
+            dictate.clean_up("hello")
+        prompt = ollama.requests[0]["messages"][0]["content"]
+        self.assertEqual(prompt, dictate.CLEANUP_PROMPT)
+
     def test_default_time_limit_is_three_seconds(self):
         self.assertEqual(dictate.CLEANUP_TIMEOUT_SECONDS, 3.0)
 
