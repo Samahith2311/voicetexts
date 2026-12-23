@@ -11,7 +11,34 @@ DICTIONARY_FILE = runtime.DATA_DIR / "dictionary.txt"
 ARROW = "->"
 MAX_LINE = 100  # a longer line is not a name or a term
 
+STARTER = """\
+# voicetexts dictionary: one term per line, spelled the way you want it.
+# For a word that keeps coming out wrong, write: heard as -> correct
+# For example, without the #:  super base -> Supabase
+# Changes apply from your next dictation.
+Samahith
+MITM
+VTU
+GitHub
+Vercel
+Supabase
+Ollama
+Whisper
+Claude Code
+"""
+
 log = logging.getLogger("voicetexts")
+
+
+def create(path=DICTIONARY_FILE):
+    """Write the starter file unless there is already one."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:
+            file.write(STARTER)
+    except OSError as error:
+        if not path.is_file():
+            log.warning("Cannot create the dictionary (%s)", type(error).__name__)
 
 
 def parse_line(line):

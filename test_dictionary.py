@@ -47,5 +47,27 @@ class LoadTests(TempDictionary):
             self.assertEqual(dictionary.load(self.path), ([], []))
 
 
+class CreateTests(TempDictionary):
+    def test_creates_the_file_with_the_starter_terms(self):
+        dictionary.create(self.path)
+        terms, replacements = dictionary.load(self.path)
+        self.assertEqual(
+            terms,
+            ["Samahith", "MITM", "VTU", "GitHub", "Vercel", "Supabase", "Ollama",
+             "Whisper", "Claude Code"],
+        )
+        self.assertEqual(replacements, [])
+
+    def test_never_overwrites_an_existing_file(self):
+        self.load("mine\n")
+        dictionary.create(self.path)
+        self.assertEqual(dictionary.load(self.path)[0], ["mine"])
+
+    def test_a_folder_that_cannot_be_made_only_warns(self):
+        self.path.parent.write_text("a file where the folder should be")
+        with self.assertLogs("voicetexts", "WARNING"):
+            dictionary.create(self.path)
+
+
 if __name__ == "__main__":
     unittest.main()
