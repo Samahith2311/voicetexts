@@ -125,6 +125,7 @@ Right-click the tray icon for the menu:
 
 - **Cleanup**: tick to turn cleanup on, untick to turn it off. The choice is
   remembered.
+- **Edit dictionary**: open your [personal dictionary](#personal-dictionary).
 - **Quit**: stop the app.
 
 ## Run in a console
@@ -150,11 +151,43 @@ The app keeps these in `%LOCALAPPDATA%\voicetexts`:
 | File | Contents |
 |------|----------|
 | `settings.json` | The cleanup choice from the tray menu |
+| `dictionary.txt` | Your [personal dictionary](#personal-dictionary) |
 | `voicetexts.log` | Warnings and errors. Rotates at 1 MB, one old copy kept |
 | `crash.log` | Traces of crashes inside native libraries |
 
-Dictated text is never written to the log. For a failure after transcription,
-only the error type and the place in the code are logged.
+Dictated text and dictionary entries are never written to the log. For a failure
+after transcription, or one whose message quotes a dictionary term, only the
+error type and the place in the code are logged.
+
+## Personal dictionary
+
+List names and terms you want spelled your way, one per line, in
+`%LOCALAPPDATA%\voicetexts\dictionary.txt`. The app creates it with a few
+starter terms. Open it with **Edit dictionary** in the tray menu, then save.
+Changes apply from your next dictation, without a restart.
+
+```
+# Lines starting with # are ignored.
+Samahith
+Claude Code
+super base -> Supabase
+```
+
+- Every term is given to Whisper as a hint, and to the cleanup model with an
+  instruction to keep the spelling.
+- For a word that keeps coming out wrong, write `heard as -> correct`. After
+  transcription, the left side is replaced by the right side. It matches whole
+  words only, in any capitals. This works with cleanup off too.
+- These lines are skipped: more than one `->`, nothing on one side of it, more
+  than 100 characters, control characters such as tabs, or text that is not
+  UTF-8. The other lines still apply. A missing file means no dictionary.
+- Both models get the first 600 characters of terms (about 70 short terms).
+  Replacements are not limited.
+
+A hint is not a guarantee. In a test with a synthetic Windows voice, the hint
+turned "versal" into "Vercel" and "Alima" into "Ollama". Real voices and other
+terms may differ, so add a `->` line for a word that stays wrong. The effect of
+the terms on the cleanup model has not been tested with the real model.
 
 ## Cleanup
 
@@ -206,6 +239,8 @@ free its video memory sooner, run `ollama stop qwen2.5:3b`.
 - Holding Right Ctrl as part of a shortcut also records. Speech picked up during
   a hold of 0.3 seconds or more is pasted.
 - After changing the default microphone in Windows, restart the app.
+- A `->` line replaces the phrase everywhere, including where you meant the
+  original words.
 
 Cleanup limitations:
 
@@ -245,6 +280,7 @@ Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
 
 ```powershell
 .venv\Scripts\python -m unittest test_dictate        # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_dictionary     # no GPU or Ollama needed
 .venv\Scripts\python -m unittest test_app            # needs a desktop session
 .venv\Scripts\python -m unittest test_cleanup_model  # needs Ollama and the model
 ```
