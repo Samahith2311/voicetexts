@@ -373,6 +373,64 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(ollama.requests, [])
 
 
+class ToneCheckTests(unittest.TestCase):
+    """The check on the model's reply in the casual and formal tones."""
+
+    def check(self, expected, tone, raw, cleaned, terms=()):
+        with self.subTest(tone=tone, cleaned=cleaned):
+            self.assertIs(dictate.is_faithful(raw, cleaned, terms, tone), expected)
+
+    def test_casual_accepts_lowercase_starts_and_light_punctuation(self):
+        for raw, cleaned in (
+            ("Um, I'll be late. Save me a seat.", "i'll be late, save me a seat"),
+            ("Yeah, I'm gonna call Priya.", "yeah I'm gonna call Priya"),
+            ("Let's meet at 5, no, 6.", "let's meet at 6"),
+            ("मैं घर जाता हूँ।", "मैं घर जाता हूँ"),
+        ):
+            self.check(True, "casual", raw, cleaned)
+
+    def test_formal_accepts_neat_punctuation_and_capitals(self):
+        for raw, cleaned in (
+            ("um yeah I’m gonna be late sorry", "Yeah, I'm gonna be late. Sorry."),
+            ("it costs 3.5 dollars we'll pay at 5:30", "It costs 3.5 dollars; we'll pay at 5:30."),
+        ):
+            self.check(True, "formal", raw, cleaned)
+
+    def test_changed_added_and_dropped_words_are_rejected(self):
+        for raw, cleaned in (
+            ("I'm gonna be late", "I am going to be late."),
+            ("yeah the file is ready", "The file is ready."),
+            ("the file is ready", "Dear Sir, the file is ready."),
+            ("the file is ready", "The file is ready. Kind regards"),
+            ("that was insane", "that was insane 😂"),
+            ("is it Tuesday", "It is Tuesday."),
+        ):
+            for tone in ("casual", "formal"):
+                self.check(False, tone, raw, cleaned)
+
+    def test_a_lost_apostrophe_or_decimal_point_is_rejected(self):
+        for raw, cleaned in (
+            ("we're at home", "were at home"), ("I'll call you", "ill call you"),
+            ("it costs 3.5 dollars", "it costs 3 5 dollars"),
+        ):
+            for tone in ("casual", "formal"):
+                self.check(False, tone, raw, cleaned)
+
+    def test_a_lost_capital_is_rejected_except_the_first_letter_of_a_sentence(self):
+        for raw, cleaned in (
+            ("Ask Priya on Friday.", "ask priya on Friday"),
+            ("Send it to the US team.", "send it to the us team"),
+            ("US numbers are up.", "us numbers are up"),
+        ):
+            for tone in ("casual", "formal"):
+                self.check(False, tone, raw, cleaned)
+
+    def test_a_dictionary_term_must_keep_its_spelling_even_at_a_sentence_start(self):
+        for tone in ("casual", "formal"):
+            self.check(False, tone, "Supabase is down.", "supabase is down", ["Supabase"])
+            self.check(True, tone, "um Supabase is down", "Supabase is down", ["Supabase"])
+
+
 class FindSnippetTests(unittest.TestCase):
     SAVED = [("my email", "me@example.com"), ("say please", "Pretty please"), ("My Email!", "2nd")]
 

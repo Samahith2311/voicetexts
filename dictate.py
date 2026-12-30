@@ -38,6 +38,7 @@ from pynput import keyboard
 
 import dictionary
 import snippets
+import tones
 import ui
 
 log = logging.getLogger("voicetexts")  # never give it dictated text
@@ -194,13 +195,39 @@ def keeps_spelling(term, raw, cleaned):
     return exact - exact_kept <= max(total - total_kept, 0)
 
 
-def is_faithful(raw, cleaned, terms=()):
+def keeps_writing(raw, cleaned):
+    """True if the words of cleaned are written as they were in raw.
+
+    Capitals, apostrophes and points inside numbers must stay: "we're" is not
+    "were" and "US" is not "us". Only a sentence may lose its first capital.
+    """
+    raw, cleaned = raw.replace("’", "'"), cleaned.replace("’", "'")
+    pattern = re.compile(r"\w+(?:['.:,]\w+)*")
+
+    def starts_sentence(text, match):
+        return re.search(r"(^|[.?!…])\W*$", text[:match.start()])
+
+    def same(kept, spoken):
+        word, said = kept[0], spoken[0]
+        if word == said or (word.lower() == said and said.islower()):
+            return True
+        if word != said[0].lower() + said[1:]:
+            return False
+        # Either may start one: "Um, I'll" loses its first word, "Ok. So" its full stop.
+        return bool(starts_sentence(raw, spoken) or starts_sentence(cleaned, kept))
+
+    remaining = pattern.finditer(raw)
+    return all(any(same(kept, said) for said in remaining) for kept in pattern.finditer(cleaned))
+
+
+def is_faithful(raw, cleaned, terms=(), tone=tones.PLAIN):
     """True if cleaned only removes what a cleanup may remove from raw.
 
     A small model sometimes answers, obeys or shortens the dictation despite the
     prompt. No word may be added or moved. Without a correction word, only
     fillers and stutters may go. With one, most of the text must still remain.
-    A dictionary term that was spelled right must stay that way.
+    A dictionary term that was spelled right must stay that way. The other tones
+    ask for more freedom with capitals and punctuation, so there these are checked too.
     """
     spoken, kept = words(raw), words(cleaned)
     if len(kept) > 1 and cleaned.isupper() and not raw.isupper():
@@ -208,6 +235,8 @@ def is_faithful(raw, cleaned, terms=()):
     if not kept or not in_order(kept, spoken):
         return False
     if not all(keeps_spelling(term, raw, cleaned) for term in terms):
+        return False
+    if tone != tones.PLAIN and not keeps_writing(raw, cleaned):
         return False
     sentence = " ".join(spoken)
     meaningful = [word for word, _ in groupby(words(FILLERS.sub(" ", sentence)))]  # no stutters
