@@ -361,6 +361,38 @@ class CleanupTests(unittest.TestCase):
     def test_accepts_a_removed_filler_that_joins_the_words_of_a_term(self):
         self.assert_accepted("let Claude um code it", "Let Claude code it.", ["Claude Code"])
 
+    def test_plain_sends_what_was_sent_before_there_were_tones(self):
+        messages = [{"role": "system", "content": dictate.CLEANUP_PROMPT}]
+        for said, cleaned in dictate.CLEANUP_EXAMPLES:
+            messages.append({"role": "user", "content": dictate.CLEANUP_REQUEST.format(said)})
+            messages.append({"role": "assistant", "content": cleaned})
+        messages.append({"role": "user", "content": dictate.CLEANUP_REQUEST.format("hello")})
+        with FakeOllama(reply="Hello.") as ollama:
+            dictate.clean_up("hello", tone="plain")
+        self.assertEqual(ollama.requests[0]["messages"], messages)
+
+    def test_each_tone_adds_its_own_instructions_and_the_spellings(self):
+        for tone, wanted in (("casual", "lowercase"), ("formal", "complete sentences")):
+            with self.subTest(tone=tone), FakeOllama(reply="Hello.") as ollama:
+                dictate.clean_up("hello", ["Supabase"], tone)
+                prompt = ollama.requests[0]["messages"][0]["content"]
+                self.assertTrue(prompt.startswith(dictate.CLEANUP_PROMPT))
+                self.assertIn(wanted, prompt)
+                self.assertIn("Supabase", prompt)
+
+    def test_a_reply_that_fails_the_check_of_the_tone_gives_the_raw_text(self):
+        raw = "Ask the US team."
+        with FakeOllama(reply="ask the us team"):
+            text, problem = dictate.clean_up(raw, tone="casual")
+        self.assertEqual(text, raw)
+        self.assertTrue(problem)
+
+    def test_the_examples_of_every_tone_pass_its_own_check(self):
+        for tone, examples in dictate.TONE_EXAMPLES.items():
+            for said, cleaned in examples:
+                with self.subTest(tone=tone, said=said):
+                    self.assertTrue(dictate.is_faithful(said, cleaned, tone=tone))
+
     def test_transcript_never_goes_through_a_proxy(self):
         proxy = {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9"}
         with mock.patch.dict(os.environ, proxy), \
