@@ -1,4 +1,7 @@
-"""Tests for the tones file and the focused program. No GPU, microphone or Ollama needed."""
+"""Tests for the tones file and the focused program.
+
+The program tests create a real window, so they need a Windows desktop session.
+"""
 
 import tempfile
 import unittest
