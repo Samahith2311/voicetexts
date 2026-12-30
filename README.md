@@ -565,6 +565,8 @@ needs the internet.
 .venv\Scripts\python -m unittest test_tones          # needs a desktop session
 .venv\Scripts\python -m unittest test_app            # needs a desktop session
 .venv\Scripts\python -m unittest test_command        # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_firstrun       # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_dialog         # needs a desktop session
 .venv\Scripts\python -m unittest test_cleanup_model  # needs Ollama and the model
 .venv\Scripts\python -m unittest test_command_model  # needs Ollama and the model
 ```
@@ -592,8 +594,6 @@ an "Um" in one of the 7 sentences.
 
 In none of these cases was anything answered or carried out. The pasted words
 were the spoken ones.
-
-`test_firstrun` needs no GPU or Ollama. `test_dialog` needs a desktop session.
 
 ## Licenses
 
