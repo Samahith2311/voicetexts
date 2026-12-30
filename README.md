@@ -13,7 +13,7 @@ shows a small indicator while it records.
 - NVIDIA GPU with a current driver (tested: RTX 4060 Laptop 8 GB, driver 621.24)
 - Python 3.13, 64-bit (tested: 3.13.2)
 - [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-- Ollama (tested: 0.40.21), for the cleanup step
+- Ollama (tested: 0.40.26), for the cleanup step
 - About 10 GB of free disk space (2.3 GB virtual environment, 1.6 GB speech
   model, 3.4 GB Ollama, 1.9 GB cleanup model)
 
