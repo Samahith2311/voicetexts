@@ -259,6 +259,32 @@ class StatusTests(unittest.TestCase):
         self.status.set_recording(False)
         self.assertEqual(self.status.state, "ready")
 
+    def test_a_command_recording_has_its_own_state(self):
+        self.status.loaded()
+        self.status.set_recording(True, command=True)
+        self.status.processing_started()
+        self.status.set_recording(False)
+        self.status.processing_done(ok=True)
+        self.status.set_recording(True)
+        self.assertEqual(self.shown, ["ready", "command", "processing", "ready", "recording"])
+
+    def test_the_reason_of_an_error_is_known_until_the_next_recording(self):
+        self.status.loaded()
+        self.status.processing_started()
+        self.status.processing_done(ok=False, reason="no text is selected")
+        self.status.set_recording(False)  # the main thread may report this afterwards
+        self.assertEqual((self.status.state, self.status.reason), ("error", "no text is selected"))
+        self.status.set_recording(True)
+        self.assertEqual(self.status.reason, "")
+
+    def test_a_later_error_without_a_reason_does_not_keep_the_old_one(self):
+        self.status.loaded()
+        self.status.processing_started()
+        self.status.processing_done(ok=False, reason="no text is selected")
+        self.status.error()  # e.g. no microphone
+        self.assertEqual(self.status.reason, "")
+        self.assertEqual(self.shown[-2:], ["error", "error"])  # shown again, without it
+
     def test_load_failure(self):
         self.status.error()
         self.assertEqual(self.status.state, "error")
@@ -292,11 +318,17 @@ class IndicatorTests(unittest.TestCase):
     def test_shown_only_while_recording_and_processing(self):
         self.assertFalse(self.visible())
         for state, expected in (
-            ("recording", True), ("processing", True), ("ready", False),
+            ("recording", True), ("processing", True), ("ready", False), ("command", True),
             ("recording", True), ("error", False), ("loading", False),
         ):
             self.indicator.show(state)
             self.assertTrue(wait_for(lambda: self.visible() == expected), state)
+
+    def test_a_command_is_labelled_differently_from_a_dictation(self):
+        self.assertEqual(ui.LABELS["command"], "● Command")
+        self.assertEqual(ui.LABELS["recording"], "● Recording")
+        self.indicator.show("command")
+        self.assertTrue(wait_for(lambda: self.indicator._state == "command"))
 
     def test_never_takes_focus(self):
         before = user32.GetForegroundWindow()
@@ -348,11 +380,19 @@ class TrayTests(unittest.TestCase):
 
     def test_each_state_looks_different_and_is_named(self):
         seen = set()
-        for state in ("loading", "ready", "recording", "processing", "error"):
+        for state in ("loading", "ready", "recording", "command", "processing", "error"):
             self.tray.show(state)
             self.assertIn(state, self.tray.icon.title)
             seen.add(self.tray.icon.icon.tobytes())
-        self.assertEqual(len(seen), 5)
+        self.assertEqual(len(seen), 6)
+
+    def test_the_reason_of_an_error_is_in_the_tooltip(self):
+        self.tray.show("error", "more than 2000 words are selected")
+        self.assertEqual(
+            self.tray.icon.title, "voicetexts: error, more than 2000 words are selected"
+        )
+        self.tray.show("ready")
+        self.assertEqual(self.tray.icon.title, "voicetexts: ready")
 
     def test_menu_has_the_cleanup_switch_the_files_and_quit(self):
         items = self.tray.icon.menu.items

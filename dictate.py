@@ -726,9 +726,10 @@ def main():
     )
 
     def show(state):
-        tray.show(state)
+        tray.show(state, status.reason if state == "error" else "")
         indicator.show(state)
 
+    status = ui.Status(show)
     listener = keyboard.Listener(
         on_press=lambda key: events.put(("key", True)) if key == HOTKEY else None,
         on_release=lambda key: events.put(("key", False)) if key == HOTKEY else None,
@@ -737,7 +738,7 @@ def main():
         tray.start()
         # One worker keeps pastes in order and lets you record while it transcribes.
         with listener, ThreadPoolExecutor(max_workers=1) as worker:
-            app = App(Recorder(), ui.Status(show), worker)
+            app = App(Recorder(), status, worker)
             threading.Thread(target=load_in_background, args=(events,), daemon=True).start()
             while True:
                 try:

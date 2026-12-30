@@ -14,6 +14,7 @@ COLOURS = {  # RGB
     "loading": (128, 128, 128),
     "ready": (46, 150, 67),
     "recording": (210, 40, 40),
+    "command": (30, 110, 210),
     "processing": (200, 120, 0),
     "error": (140, 60, 190),
 }
@@ -26,26 +27,31 @@ class Status:
         self._show = show
         self._lock = threading.Lock()
         self._loading, self._recording, self._pending, self._error = True, False, 0, False
-        self._shown = "loading"
+        self._command = False
+        self.reason = ""  # of the error, if known. Never the user's text.
+        self._shown = ("loading", "")
 
     @property
     def state(self):
         if self._recording:
-            return "recording"
+            return "command" if self._command else "recording"
         if self._pending:
             return "processing"
         if self._error:
             return "error"
         return "loading" if self._loading else "ready"
 
-    def _update(self, pending_change=0, **changes):
+    def _update(self, pending_change=0, reason="", **changes):
         with self._lock:
             self._pending += pending_change  # counted under the lock: two threads
             for name, value in changes.items():
                 setattr(self, f"_{name}", value)
-            if self.state != self._shown:
-                self._shown = self.state
-                self._show(self._shown)
+            if "error" in changes:
+                self.reason = reason
+            shown = (self.state, self.reason if self.state == "error" else "")
+            if shown != self._shown:
+                self._shown = shown
+                self._show(self.state)
 
     def loaded(self):
         self._update(loading=False)
@@ -53,17 +59,17 @@ class Status:
     def error(self):
         self._update(loading=False, recording=False, error=True)
 
-    def set_recording(self, recording):
+    def set_recording(self, recording, command=False):
         if recording:  # a new recording clears an old error
-            self._update(recording=True, error=False)
+            self._update(recording=True, command=command, error=False)
         else:
             self._update(recording=False)
 
     def processing_started(self):
         self._update(pending_change=1)
 
-    def processing_done(self, ok):
-        self._update(pending_change=-1, error=not ok)
+    def processing_done(self, ok, reason=""):
+        self._update(pending_change=-1, reason=reason, error=not ok)
 
 
 def icon_image(state):
@@ -71,7 +77,7 @@ def icon_image(state):
     image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.ellipse((4, 4, 60, 60), fill=COLOURS[state])
-    if state == "recording":
+    if state in ("recording", "command"):
         draw.ellipse((22, 22, 42, 42), fill="white")
     elif state == "error":
         draw.rectangle((28, 14, 36, 38), fill="white")
@@ -111,9 +117,9 @@ class Tray:
         if not ready.wait(10):
             log.error("The tray icon did not appear")
 
-    def show(self, state):
+    def show(self, state, reason=""):
         self.icon.icon = self._images[state]
-        self.icon.title = f"voicetexts: {state}"
+        self.icon.title = f"voicetexts: {state}" + (f", {reason}" if reason else "")
 
     def stop(self):
         if self._started:
@@ -231,8 +237,8 @@ MA_NOACTIVATE = 3
 SW_HIDE = 0
 HWND_TOPMOST = -1
 SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x0010, 0x0040
-LABELS = {"recording": "● Recording", "processing": "Processing…"}
-CODES = ("recording", "processing")  # sent in the message as 1 and 2; 0 hides
+LABELS = {"recording": "● Recording", "command": "● Command", "processing": "Processing…"}
+CODES = tuple(LABELS)  # sent in the message as 1, 2 and 3; 0 hides
 
 
 class Indicator:
@@ -249,7 +255,7 @@ class Indicator:
             log.error("The on-screen indicator could not be created")
 
     def show(self, state):
-        """Show the label for recording or processing; hide it otherwise."""
+        """Show the label for a recording or processing; hide it otherwise."""
         if self.hwnd:
             code = CODES.index(state) + 1 if state in CODES else 0
             PostMessage(self.hwnd, WM_SET_STATE, code, 0)
