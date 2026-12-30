@@ -461,6 +461,21 @@ class ToneCheckTests(unittest.TestCase):
             for tone in ("casual", "formal"):
                 self.check(False, tone, raw, cleaned)
 
+    def test_a_self_correction_must_keep_the_correction_not_the_mistake(self):
+        for tone in ("casual", "formal"):
+            raw = "The budget is 500, sorry, 600 dollars."
+            self.check(False, tone, raw, "The budget is 500 dollars.")
+            self.check(True, tone, raw, "The budget is 600 dollars.")
+            raw = "We leave on Monday, no wait, um, Tuesday morning."
+            self.check(False, tone, raw, "We leave on Monday morning.")
+            self.check(True, tone, raw, "We leave on Tuesday morning.")
+
+    def test_a_statement_never_becomes_a_question_or_the_reverse(self):
+        for tone in ("casual", "formal"):
+            self.check(False, tone, "We won't pay more.", "We won't pay more?")
+            self.check(False, tone, "You're coming?", "You're coming.")
+            self.check(True, tone, "Um, you're coming?", "You're coming?")
+
     def test_a_dictionary_term_must_keep_its_spelling_even_at_a_sentence_start(self):
         for tone in ("casual", "formal"):
             self.check(False, tone, "Supabase is down.", "supabase is down", ["Supabase"])
