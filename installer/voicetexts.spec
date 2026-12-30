@@ -19,7 +19,7 @@ analysis = Analysis(
     datas=collect_data_files("faster_whisper"),
     runtime_hooks=[str(Path(SPECPATH) / "packaged.py")],
     # av, hf_xet: see packaged.py. nvidia: the installer downloads what is needed.
-    excludes=["av", "hf_xet", "nvidia", "tkinter"],
+    excludes=["av", "hf_xet", "nvidia", "setuptools", "tkinter"],
     # As plain files, so that anyone can replace these two LGPL libraries.
     module_collection_mode={"pystray": "py", "pynput": "py"},
 )
