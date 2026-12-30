@@ -749,5 +749,119 @@ class ProcessTests(unittest.TestCase):
         self.assertIn("Ignored", output)
 
 
+class CommandTests(unittest.TestCase):
+    TEXT = "um the report are ready"
+    WINDOW = 77
+
+    def setUp(self):
+        temp_dictionary(self)
+
+    def run_command(self, spoken="Fix the grammar.", copies=(TEXT, TEXT), focus=WINDOW,
+                    program="notepad.exe", seconds=1, **server):
+        """Return (reason, pasted texts, console output)."""
+        pasted, output = [], io.StringIO()
+        self.copy = mock.Mock(side_effect=copies)
+        focus = iter(focus) if isinstance(focus, list) else iter([focus] * 9)
+        with FakeOllama(**server) as self.ollama, \
+             mock.patch.object(dictate, "copy_selection", self.copy), \
+             mock.patch.object(dictate, "paste_text", pasted.append), \
+             mock.patch.object(dictate.tones, "GetForegroundWindow", lambda: next(focus)), \
+             mock.patch.object(dictate.tones, "program_name", return_value=program), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            reason = dictate.process_command(FakeModel(spoken), audio(seconds), self.WINDOW)
+        return reason, pasted, output.getvalue()
+
+    def assert_untouched(self, reason, **options):
+        with self.assertLogs("voicetexts", "WARNING"):
+            result, pasted, _ = self.run_command(**options)
+        self.assertIn(reason, result)
+        self.assertEqual(pasted, [])
+
+    def test_the_selection_is_replaced_by_the_edited_text(self):
+        reason, pasted, _ = self.run_command(reply="The report is ready.")
+        self.assertEqual((reason, pasted), ("", ["The report is ready."]))
+        request = self.ollama.requests[0]["messages"][-1]["content"]
+        self.assertIn(self.TEXT, request)
+        self.assertIn("Fix the grammar.", request)
+
+    def test_the_instruction_skips_the_cleanup_but_uses_the_dictionary(self):
+        temp_dictionary(self, "gram her -> grammar\n")
+        self.run_command("um fix the gram her", reply="The report is ready.")
+        self.assertEqual(len(self.ollama.requests), 1)
+        self.assertIn("um fix the grammar", self.ollama.requests[0]["messages"][-1]["content"])
+
+    def test_a_tap_is_ignored_without_copying_anything(self):
+        reason, pasted, _ = self.run_command(seconds=0.1)
+        self.assertEqual((reason, pasted), ("", []))
+        self.copy.assert_not_called()
+
+    def test_nothing_selected(self):
+        for nothing in ("", " \r\n"):
+            self.assert_untouched("no text is selected", copies=[nothing])
+            self.assertEqual(self.ollama.requests, [])
+
+    def test_too_many_words_selected(self):
+        self.assert_untouched("more than 2000 words", copies=["word " * 2001])
+        self.assertEqual(self.ollama.requests, [])
+        reply = "word " * 2000
+        reason, _, _ = self.run_command(copies=[reply, reply], reply=reply)
+        self.assertEqual(reason, "")
+
+    def test_no_instruction(self):
+        for silence in ("", "..."):
+            self.assert_untouched("no instruction", spoken=silence)
+            self.assertEqual(self.ollama.requests, [])
+
+    def test_a_reply_that_cannot_be_an_edit(self):
+        self.assert_untouched("empty", reply="")
+        self.assert_untouched("longer", reply="word " * 100)
+
+    def test_ollama_fails_or_is_not_running(self):
+        self.assert_untouched("model failed", status=500, body=b"{}")
+        self.assert_untouched("model failed", body=b"not json")
+        with mock.patch.object(dictate, "LOCAL_HTTP") as http:
+            http.open.side_effect = urllib.request.URLError(ConnectionRefusedError())
+            self.assert_untouched("model failed")
+
+    def test_ollama_takes_too_long(self):
+        with mock.patch.object(dictate, "COMMAND_TIMEOUT_SECONDS", 0.2):
+            self.assert_untouched("too long", reply="The report is ready.", delay=0.6)
+
+    def test_the_selection_or_the_window_changed_meanwhile(self):
+        reply = "The report is ready."
+        self.assert_untouched("changed", copies=[self.TEXT, "other"], reply=reply)
+        self.assert_untouched("changed", focus=[self.WINDOW, 88], reply=reply)
+        self.assertEqual(self.copy.call_count, 1)
+        self.assert_untouched("changed", focus=88)
+        self.copy.assert_not_called()
+
+    def test_terminals_are_left_alone_because_ctrl_c_stops_programs_there(self):
+        for program in ("windowsterminal.exe", "cmd.exe", "powershell.exe"):
+            self.assert_untouched("terminal", program=program)
+            self.copy.assert_not_called()
+
+    def test_the_console_and_the_log_show_no_private_text(self):
+        def check(text):
+            for word in ("report", "ready", "grammar", "zebra"):
+                self.assertNotIn(word, text)
+
+        for server in ({"reply": "The report is ready."}, {"reply": "zebra " * 90},
+                       {"status": 500, "body": b"zebra"}, {"body": b"zebra"}):
+            with self.assertLogs(level="DEBUG") as logged:
+                dictate.log.debug("so that there is always one line")
+                _, _, output = self.run_command(**server)
+            self.assertTrue(output)
+            check(output + "\n".join(logged.output))
+        failing = mock.Mock()
+        failing.transcribe.side_effect = RuntimeError("zebra report grammar")
+        with self.assertLogs(level="DEBUG") as logged, \
+             mock.patch(f"{__name__}.FakeModel", return_value=failing):
+            reason, pasted, output = self.run_command()
+        self.assertTrue(reason)
+        self.assertEqual(pasted, [])
+        self.assertIn("RuntimeError", "\n".join(logged.output))
+        check(reason + output + "\n".join(logged.output))
+
+
 if __name__ == "__main__":
     unittest.main()

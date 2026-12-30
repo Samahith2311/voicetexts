@@ -548,6 +548,60 @@ def process(model, audio, program=None):
         return False
 
 
+def edit_selection(model, audio, window):
+    """Replace the text selected in window as the spoken instruction says.
+
+    Raises on any problem. Until the last line, nothing in the app has changed.
+    """
+    if tones.program_name(window) in command.TERMINALS:
+        raise command.Refused("it does not work in a terminal")
+    if tones.GetForegroundWindow() != window:
+        raise command.Refused("the window changed")
+    text = copy_selection()
+    if not text.strip():
+        raise command.Refused("no text is selected")
+    if len(text.split()) > command.MAX_WORDS:
+        raise command.Refused(f"more than {command.MAX_WORDS} words are selected")
+    terms, replacements = dictionary.load(DICTIONARY_FILE)
+    instruction = dictionary.replace(transcribe(model, audio, terms), replacements)
+    if not words(instruction):
+        raise command.Refused("no instruction was heard")
+    edited = ask_to_edit(text, instruction)
+    # The model may have taken a while: never paste over anything else.
+    if tones.GetForegroundWindow() != window or copy_selection() != text:
+        raise command.Refused("the selection changed")
+    paste_text(edited)
+
+
+def process_command(model, audio, window):
+    """Run one spoken command. Return "", or why the text was left as it is.
+
+    The selected text, the instruction and the reply are never logged or printed.
+    An error could quote them, so only its type and place are logged.
+    """
+    if len(audio) < MIN_SECONDS * SAMPLE_RATE:
+        return ""  # an accidental tap
+    print("Editing the selected text...")
+    started = time.perf_counter()
+    try:
+        edit_selection(model, audio, window)
+    except command.Refused as refusal:
+        reason = str(refusal)
+    except TimeoutError:
+        reason = "the model took too long"
+    except Exception as error:
+        ollama = isinstance(error, (urllib.error.URLError, ValueError, KeyError))
+        reason = "the model failed" if ollama else "something failed, see the log"
+        frames = "".join(traceback.format_tb(error.__traceback__))
+        log.error("Command failed: %s\n%s", type(error).__name__, frames)
+    else:
+        print(f"Edited in {time.perf_counter() - started:.2f}s.")
+        return ""
+    log.warning("Command not carried out: %s", reason)
+    print(f"Not edited: {reason}.")
+    return reason
+
+
 class App:
     """Connects the hotkey, the recorder and the worker to the shown state."""
 

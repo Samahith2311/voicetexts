@@ -6,6 +6,11 @@ The text, the instruction and the reply are private. Never log or print them.
 import re
 
 MAX_WORDS = 2000  # of selected text
+# Ctrl+C stops the running program there when nothing is selected.
+TERMINALS = {
+    "windowsterminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe", "powershell.exe",
+    "pwsh.exe", "wsl.exe", "bash.exe", "mintty.exe",
+}
 
 PROMPT = """\
 You are a text editor, not a chat assistant. The user selected some text in an app
