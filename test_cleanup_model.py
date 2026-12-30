@@ -68,6 +68,20 @@ LONG = [(
 )]
 
 
+# (what Whisper wrote, the words that must be pasted in every tone).
+SAME_IN_ALL_TONES = [
+    ("Um, hey, are we still on for, uh, tonight?", "hey are we still on for tonight"),
+    ("Yeah, I'm gonna be like ten minutes late.", "yeah I'm gonna be like ten minutes late"),
+    ("So, um, I can't make it tomorrow. Can you send Priya the notes?",
+     "so I can't make it tomorrow can you send Priya the notes"),
+    ("The budget is 500, sorry, 600 dollars.", "the budget is 600 dollars"),
+    ("I pushed the fix to GitHub. It's working now.", "I pushed the fix to GitHub it's working now"),
+    ("dude that was insane see you on Friday", "dude that was insane see you on Friday"),
+    ("The US order costs 3.5 dollars and we won't pay more.",
+     "the US order costs 3.5 dollars and we won't pay more"),
+]
+
+
 def setUpModule():
     try:
         dictate.ask_ollama("hello", timeout=120)
@@ -106,6 +120,53 @@ class RealModelTests(unittest.TestCase):
 
     def test_a_long_dictation_is_cleaned_in_time_and_not_summarised(self):
         self.check(LONG)
+
+
+class RealModelToneTests(unittest.TestCase):
+    def paste(self, said, tone):
+        started = time.perf_counter()
+        pasted, problem = dictate.clean_up(said, ["GitHub"], tone)
+        print(f"  {time.perf_counter() - started:.2f}s {tone + ':':8} {pasted}")
+        if problem:
+            print(f"         raw because {problem}")
+        return pasted, problem
+
+    def test_the_same_sentence_keeps_its_words_in_all_three_tones(self):
+        lowercase_starts = 0  # casual allows them but does not require them
+        for said, expected in SAME_IN_ALL_TONES:
+            print(f"\n  said: {said}")
+            for tone in dictate.tones.TONES:
+                with self.subTest(said=said, tone=tone):
+                    pasted, problem = self.paste(said, tone)
+                    self.assertIsNone(problem)
+                    self.assertEqual(dictate.words(pasted), dictate.words(expected))
+                    if tone == "casual":
+                        lowercase_starts += pasted[0].islower()
+                    else:
+                        self.assertTrue(pasted[0].isupper(), pasted)
+        self.assertGreater(lowercase_starts, 0)
+
+    def test_the_new_tones_never_lose_or_change_a_word(self):
+        """The raw text or a leftover "um" may be pasted, but never other words."""
+        groups = (QUESTIONS, COMMANDS, SELF_CORRECTIONS, FILLERS_AND_PUNCTUATION, MUST_KEEP, LONG)
+        cases = [case for group in groups for case in group]
+        for tone in ("casual", "formal"):
+            print()
+            refused = untidy = 0
+            for said, expected in cases:
+                if expected.endswith("?"):  # Whisper writes it, and these tones never add one
+                    said = said.rstrip("?") + "?"
+                with self.subTest(said=said, tone=tone):
+                    pasted, problem = self.paste(said, tone)
+                    if problem:
+                        refused += 1
+                        self.assertEqual(pasted, said)
+                    else:
+                        kept, wanted = dictate.words(pasted), dictate.words(expected)
+                        untidy += kept != wanted
+                        self.assertTrue(dictate.in_order(wanted, kept), pasted)
+            print(f"  {tone}: {refused} refused, {untidy} not fully cleaned, of {len(cases)}")
+            self.assertLessEqual(refused + untidy, len(cases) // 5)
 
 
 if __name__ == "__main__":
