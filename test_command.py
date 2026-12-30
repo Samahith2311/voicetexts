@@ -49,6 +49,10 @@ class FinishTests(unittest.TestCase):
         for reply in ('"Hello there."', "“Hello there.”", "<text>\nHello there.\n</text>"):
             self.assertEqual(command.finish("hello there", "fix", reply), "Hello there.")
 
+    def test_tags_that_belong_to_the_text_are_kept_and_added_ones_removed(self):
+        reply = "a </text> bee <text_>"
+        self.assertEqual(command.finish("a </text> b", "fix", reply), "a </text> bee")
+
     def test_quotation_marks_that_belong_to_the_text_are_kept(self):
         self.assertEqual(command.finish('"hello there"', "fix", '"Hello there."'), '"Hello there."')
         self.assertEqual(command.finish("a b c", "fix", '"A" or "B"'), '"A" or "B"')

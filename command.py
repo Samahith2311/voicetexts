@@ -101,8 +101,7 @@ def most_characters(text, instruction):
 def finish(text, instruction, reply):
     """Return what to paste over text. Raise Refused if the reply cannot be an edit of it."""
     original = text.strip()
-    if "<text" not in original:
-        reply = re.sub(r"</?text_*>", "", reply)
+    reply = re.sub(r"</?text_*>", lambda tag: tag[0] if tag[0] in original else "", reply)
     reply = re.sub(r"[ \t]+\n", "\n", reply.strip())
     if re.fullmatch(r'"[^"]*"|“[^“”]*”', reply) and original[:1] not in '"“':
         reply = reply[1:-1].strip()
