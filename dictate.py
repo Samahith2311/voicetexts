@@ -779,7 +779,7 @@ def show_message(heading, text="", ollama=False):
             buttons.append(("Open the download page", lambda: os.startfile(page)))
         pull = firstrun.pull_command(CLEANUP_MODEL)
         buttons.append(("Copy the command", lambda: pyperclip.copy(pull)))
-    dialog.Dialog(heading, text or "Ollama is ready.", buttons=buttons).start()
+    dialog.Dialog(heading, text.strip() or "Ollama is ready.", buttons=buttons).start()
 
 
 def first_time(name):
