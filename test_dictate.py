@@ -482,6 +482,52 @@ class ToneCheckTests(unittest.TestCase):
             self.check(True, tone, "um Supabase is down", "Supabase is down", ["Supabase"])
 
 
+class AskToEditTests(unittest.TestCase):
+    TEXT = "um the report are ready"
+
+    def ask(self, instruction="fix the grammar", **server):
+        with FakeOllama(**server) as self.ollama:
+            return dictate.ask_to_edit(self.TEXT, instruction)
+
+    def test_returns_the_edited_text(self):
+        self.assertEqual(self.ask(reply="The report is ready."), "The report is ready.")
+
+    def test_a_reply_that_cannot_be_an_edit_is_refused(self):
+        with self.assertRaises(dictate.command.Refused):
+            self.ask(reply="Hello.")
+
+    def test_a_reply_cut_off_by_the_length_limit_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.ask(reply="The report is ready.", done_reason="length")
+
+    def test_a_text_too_long_for_the_model_is_an_error_and_never_shortened(self):
+        self.ask(reply="The report is ready.")
+        request = self.ollama.requests[0]
+        self.assertIs(request["truncate"], False)
+        self.assertIs(request["shift"], False)
+
+    def test_uses_the_context_size_of_the_cleanup_so_the_model_is_not_reloaded(self):
+        self.ask(reply="The report is ready.")
+        edit = self.ollama.requests[0]
+        with FakeOllama(reply="Hello.") as ollama:
+            dictate.clean_up("hello")
+        self.assertEqual(edit["options"]["num_ctx"], ollama.requests[0]["options"]["num_ctx"])
+
+    def test_the_reply_may_only_be_unlimited_when_a_longer_text_was_asked(self):
+        self.ask(reply="The report is ready.")
+        self.assertEqual(self.ollama.requests[0]["options"]["num_predict"], 2 * len(self.TEXT) + 50)
+        self.ask("make it longer", reply="The report is ready.")
+        self.assertEqual(self.ollama.requests[0]["options"]["num_predict"], -1)
+
+    def test_gives_up_after_the_time_limit(self):
+        self.assertEqual(dictate.COMMAND_TIMEOUT_SECONDS, 20.0)
+        with mock.patch.object(dictate, "COMMAND_TIMEOUT_SECONDS", 0.2):
+            started = time.perf_counter()
+            with self.assertRaises(TimeoutError):
+                self.ask(reply="The report is ready.", delay=1.0)
+        self.assertLess(time.perf_counter() - started, 0.9)
+
+
 class FindSnippetTests(unittest.TestCase):
     SAVED = [("my email", "me@example.com"), ("say please", "Pretty please"), ("My Email!", "2nd")]
 

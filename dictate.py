@@ -36,6 +36,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
 from pynput import keyboard
 
+import command
 import dictionary
 import snippets
 import tones
@@ -58,6 +59,9 @@ VK_V = 0x56
 CLEANUP = True  # False pastes the raw transcript. The tray menu's saved choice wins.
 CLEANUP_MODEL = "qwen2.5:3b"
 CLEANUP_TIMEOUT_SECONDS = 3.0  # after this the raw transcript is pasted
+COMMAND_MODEL = CLEANUP_MODEL  # edits selected text in command mode
+COMMAND_TIMEOUT_SECONDS = 20.0  # after this the selected text is left as it is
+NUM_CTX = 8192  # one size for both uses: another one makes Ollama reload the model
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 # No proxies: the transcript must only ever go to this computer.
 LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -317,22 +321,15 @@ def is_faithful(raw, cleaned, terms=(), tone=tones.PLAIN):
     return in_order(meaningful, kept)
 
 
-def ask_ollama(text, timeout=30, terms=(), tone=tones.PLAIN):
-    """Ask the local model to clean up text. Raises on any failure."""
-    prompt = CLEANUP_PROMPT + TONE_PROMPTS[tone]
-    if terms:
-        prompt += f"\nKeep these spellings exactly: {dictionary.hint(terms)}."
-    messages = [{"role": "system", "content": prompt}]
-    for spoken, cleaned in TONE_EXAMPLES[tone]:
-        messages.append({"role": "user", "content": CLEANUP_REQUEST.format(spoken)})
-        messages.append({"role": "assistant", "content": cleaned})
-    messages.append({"role": "user", "content": CLEANUP_REQUEST.format(text)})
+def chat(messages, timeout, model, num_predict, **options):
+    """Send messages to the local model and return its reply. Raises on any failure."""
     payload = {
-        "model": CLEANUP_MODEL,
+        "model": model,
         "messages": messages,
         "stream": False,
         "keep_alive": "30m",  # stay loaded between dictations
-        "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 64 + len(text)},
+        "options": {"temperature": 0, "num_ctx": NUM_CTX, "num_predict": num_predict},
+        **options,
     }
     request = urllib.request.Request(
         OLLAMA_URL, json.dumps(payload).encode(), {"Content-Type": "application/json"}
@@ -346,6 +343,32 @@ def ask_ollama(text, timeout=30, terms=(), tone=tones.PLAIN):
     if answer.get("done_reason") == "length":
         raise ValueError("the reply was cut off")
     return answer["message"]["content"].strip()
+
+
+def ask_ollama(text, timeout=30, terms=(), tone=tones.PLAIN):
+    """Ask the local model to clean up text. Raises on any failure."""
+    prompt = CLEANUP_PROMPT + TONE_PROMPTS[tone]
+    if terms:
+        prompt += f"\nKeep these spellings exactly: {dictionary.hint(terms)}."
+    messages = [{"role": "system", "content": prompt}]
+    for spoken, cleaned in TONE_EXAMPLES[tone]:
+        messages.append({"role": "user", "content": CLEANUP_REQUEST.format(spoken)})
+        messages.append({"role": "assistant", "content": cleaned})
+    messages.append({"role": "user", "content": CLEANUP_REQUEST.format(text)})
+    return chat(messages, timeout, CLEANUP_MODEL, num_predict=64 + len(text))
+
+
+def ask_to_edit(text, instruction):
+    """Ask the local model to edit text as instructed. Raises on any failure."""
+    most = command.most_characters(text, instruction)
+    reply = chat(
+        command.build_messages(text, instruction), COMMAND_TIMEOUT_SECONDS, COMMAND_MODEL,
+        num_predict=most or -1,  # a token is at least about one character
+        # Without these Ollama quietly drops what does not fit, and the edit of a
+        # part of the text would replace all of it.
+        truncate=False, shift=False,
+    )
+    return command.finish(text, instruction, reply)
 
 
 def clean_up(raw, terms=(), tone=tones.PLAIN):
