@@ -555,6 +555,18 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.shown[-1], "error")
         self.assertEqual(self.app.status.reason, "no text is selected")
 
+    def test_the_missing_ollama_error_goes_away_once_ollama_is_set_up(self):
+        self.app.handle("ready", "model")
+        for reason, state in ((dictate.NO_OLLAMA, "ready"), ("no text is selected", "error")):
+            with mock.patch.object(dictate, "process_command", return_value=reason):
+                self.app.handle("command", True)
+                self.app.handle("command", False)
+                self.worker.run_all()
+            self.app.handle("note", f"no cleanup: {dictate.NO_OLLAMA}")
+            self.assertEqual(self.app.status.state, "error")
+            self.app.handle("note", "")
+            self.assertEqual(self.app.status.state, state)
+
     def test_the_other_hotkey_does_nothing_during_a_recording(self):
         self.app.handle("ready", "model")
         for first, other, state in (("key", "command", "recording"), ("command", "key", "command")):

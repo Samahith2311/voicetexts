@@ -65,6 +65,9 @@ class Status:
     def error(self, reason=""):
         self._update(reason=reason, loading=False, recording=False, error=True)
 
+    def clear_error(self):
+        self._update(error=False)
+
     def set_note(self, note):
         self._update(note=note)
 

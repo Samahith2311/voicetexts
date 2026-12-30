@@ -76,6 +76,7 @@ COMMAND_MODEL = CLEANUP_MODEL  # edits selected text in command mode
 COMMAND_TIMEOUT_SECONDS = 20.0  # after this the selected text is left as it is
 NUM_CTX = 8192  # one size for both uses: another one makes Ollama reload the model
 OLLAMA_STATE = firstrun.READY  # what is missing, set while loading
+NO_OLLAMA = "Ollama is not set up"
 OLLAMA_CHECK_SECONDS = 10  # while something is missing
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 # No proxies: the transcript must only ever go to this computer.
@@ -441,7 +442,7 @@ def clean_up(raw, terms=(), tone=tones.PLAIN):
     if not CLEANUP:
         return raw, "cleanup is off"
     if OLLAMA_STATE != firstrun.READY:
-        return raw, "Ollama is not set up"
+        return raw, NO_OLLAMA
     result = {}
 
     def request():
@@ -619,7 +620,7 @@ def edit_selection(model, audio, window):
     Raises on any problem. Until the last line, nothing in the app has changed.
     """
     if OLLAMA_STATE != firstrun.READY:
-        raise command.Refused("Ollama is not set up")
+        raise command.Refused(NO_OLLAMA)
     if tones.program_name(window) in command.TERMINALS:
         raise command.Refused("it does not work in a terminal")
     if tones.GetForegroundWindow() != window:
@@ -716,6 +717,8 @@ class App:
             self.status.error(value or "")
         elif kind == "note":
             self.status.set_note(value)
+            if NO_OLLAMA not in value and self.status.reason == NO_OLLAMA:
+                self.status.clear_error()
         elif kind in ("key", "command") and self.model is not None:
             self._key(kind, value)
         return True
@@ -761,7 +764,7 @@ def note():
     """What the tooltip of the ready app adds, for a PC where something is missing."""
     notes = ["on the CPU, slower"] if GPU_PROBLEM else []
     if OLLAMA_STATE != firstrun.READY:
-        notes.append("no cleanup or commands: Ollama is not set up")
+        notes.append(f"no cleanup or commands: {NO_OLLAMA}")
     return ", ".join(notes)
 
 
