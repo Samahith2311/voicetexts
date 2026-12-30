@@ -38,20 +38,40 @@ class TempFolder(unittest.TestCase):
 
 
 class SettingsTests(TempFolder):
-    def test_cleanup_choice_is_remembered(self):
+    def test_a_choice_is_remembered(self):
         path = self.folder / "new" / "settings.json"
         for choice in (False, True):
-            runtime.save_cleanup(choice, path)
-            self.assertIs(runtime.load_cleanup(not choice, path), choice)
+            runtime.save_setting("cleanup", choice, path)
+            self.assertIs(runtime.load_setting("cleanup", not choice, path), choice)
+
+    def test_saving_one_choice_keeps_the_others(self):
+        path = self.folder / "settings.json"
+        runtime.save_setting("cleanup", False, path)
+        runtime.save_setting("command_mode", False, path)
+        self.assertIs(runtime.load_setting("cleanup", True, path), False)
+        self.assertIs(runtime.load_setting("command_mode", True, path), False)
+
+    def test_a_file_from_before_a_setting_existed_gives_its_default_quietly(self):
+        path = self.folder / "settings.json"
+        path.write_text('{"cleanup": false}', encoding="utf-8")
+        with self.assertNoLogs("voicetexts"):
+            self.assertIs(runtime.load_setting("command_mode", True, path), True)
+
+    def test_a_damaged_file_can_be_saved_over(self):
+        path = self.folder / "settings.json"
+        for content in ("{not json", "[]"):
+            path.write_text(content, encoding="utf-8")
+            runtime.save_setting("cleanup", False, path)
+            self.assertIs(runtime.load_setting("cleanup", True, path), False, content)
 
     def test_missing_file_gives_the_default(self):
-        self.assertIs(runtime.load_cleanup(True, self.folder / "none.json"), True)
+        self.assertIs(runtime.load_setting("cleanup", True, self.folder / "none.json"), True)
 
     def test_damaged_file_gives_the_default(self):
         path = self.folder / "settings.json"
         for content in ("{not json", "[]", '{"cleanup": "no"}', "{}"):
             path.write_text(content, encoding="utf-8")
-            self.assertIs(runtime.load_cleanup(True, path), True, content)
+            self.assertIs(runtime.load_setting("cleanup", True, path), True, content)
 
 
 class SingleCopyTests(unittest.TestCase):

@@ -574,7 +574,7 @@ def toggle_cleanup():
     global CLEANUP
     CLEANUP = not CLEANUP
     try:
-        runtime.save_cleanup(CLEANUP, SETTINGS_FILE)
+        runtime.save_setting("cleanup", CLEANUP, SETTINGS_FILE)
     except OSError:
         log.exception("Could not save the cleanup setting")
     print(f"Cleanup {'on' if CLEANUP else 'off'}.")
@@ -616,7 +616,7 @@ def main():
         return
     # Printing a transcript must never fail, whatever the console can encode.
     sys.stdout.reconfigure(errors="replace")
-    CLEANUP = runtime.load_cleanup(CLEANUP, SETTINGS_FILE)
+    CLEANUP = runtime.load_setting("cleanup", CLEANUP, SETTINGS_FILE)
 
     # The keyboard hook and the tray menu must return fast, so they only queue events.
     events = Queue()

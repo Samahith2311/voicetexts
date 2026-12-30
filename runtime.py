@@ -61,24 +61,34 @@ def setup_logging(path=LOG_FILE):
     faulthandler.enable(open(path.with_name("crash.log"), "a", encoding="utf-8"))
 
 
-def load_cleanup(default, path=SETTINGS_FILE):
-    """The saved cleanup choice, or default if there is none."""
+def read_settings(path):
+    """The saved choices, or {} if there are none."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))["cleanup"]
-        if not isinstance(value, bool):
-            raise ValueError("cleanup is not true or false")
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(settings, dict):
+            raise ValueError("not a list of settings")
     except FileNotFoundError:
-        return default
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        log.warning("Cannot read %s (%s). Using the default.", path, error)
+        return {}
+    except (OSError, ValueError) as error:
+        log.warning("Cannot read %s (%s). Using the defaults.", path, error)
+        return {}
+    return settings
+
+
+def load_setting(name, default, path=SETTINGS_FILE):
+    """The saved on/off choice, or default if there is none."""
+    value = read_settings(path).get(name, default)
+    if not isinstance(value, bool):
+        log.warning("%s in %s is not true or false. Using the default.", name, path)
         return default
     return value
 
 
-def save_cleanup(value, path=SETTINGS_FILE):
+def save_setting(name, value, path=SETTINGS_FILE):
+    settings = {**read_settings(path), name: value}
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"cleanup": value}), encoding="utf-8")
+    temporary.write_text(json.dumps(settings), encoding="utf-8")
     os.replace(temporary, path)  # never leaves a half-written file
 
 
