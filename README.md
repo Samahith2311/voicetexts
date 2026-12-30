@@ -10,72 +10,77 @@ shows a small indicator while it records.
 Hold **F9** instead to edit selected text by voice, for example "make this
 shorter". See [Command mode](#command-mode).
 
+<!-- SCREENSHOT TO ADD: the tray icon and the "● Recording" label. Replace this line with ![voicetexts recording](docs/recording.png) -->
+> **[ Screenshot goes here: tray icon and recording label ]**
+
+<!-- DEMO VIDEO TO ADD: replace the next line with the link. -->
+> **[ Demo video goes here ]**
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- NVIDIA GPU with a current driver (tested: RTX 4060 Laptop 8 GB, driver 621.24)
-- Python 3.13, 64-bit (tested: 3.13.2)
-- [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-- Ollama (tested: 0.40.26), for the cleanup step and command mode
-- About 10 GB of free disk space (2.3 GB virtual environment, 1.6 GB speech
-  model, 3.4 GB Ollama, 1.9 GB cleanup model)
+- A microphone
+- An NVIDIA GPU is recommended, with a current driver and 6 GB of video memory or
+  more (tested: RTX 4060 Laptop 8 GB, driver 621.24). Without one, the app uses the
+  processor and a smaller speech model: slower, with more mistakes
+- Free disk space: 3.2 GB with an NVIDIA GPU, 0.7 GB without. Cleanup and command
+  mode need another 5.3 GB for Ollama and its model
+- An internet connection for the installation and the first run
 
-Video memory measured on the 8 GB RTX 4060 Laptop:
+## Install
 
-| Loaded | VRAM used |
-|--------|-----------|
-| Language model only | 2411 MiB |
-| Language model and speech model | 4656 MiB |
-| Peak during a command on 1921 words | 4752 MiB of 8188 MiB |
+1. Run `voicetexts-setup-1.0.0.exe`. Windows may say "Windows protected your PC",
+   because the installer is not signed. Choose **More info**, then **Run anyway**.
+2. Keep **Use the NVIDIA GPU** ticked if it is shown. It downloads 553 MB. You can
+   also choose a desktop shortcut and starting with Windows. Both are off at first.
+3. Start voicetexts. On the first run it downloads the speech model: 1.6 GB, or
+   0.5 GB without an NVIDIA GPU. A message shows the progress.
+4. When the tray icon is green, hold **Right Ctrl**, speak, and release.
 
-Dictation and command mode share one language model with one context size (8192
-tokens), so switching between them does not reload it.
+<!-- SCREENSHOT TO ADD: the first-run message with the progress bar. -->
+> **[ Screenshot goes here: first-run message ]**
 
-## CUDA libraries
+### Cleanup and command mode
 
-faster-whisper needs these NVIDIA libraries for CUDA 12:
+These need Ollama, which the installer does not install. Until then, the text is
+pasted as it was heard, and F9 only shows an error. The first run shows these steps,
+and so does **Set up Ollama** in the tray menu:
 
-| Library | Main DLLs | pip package |
-|---------|-----------|-------------|
-| cuBLAS | `cublas64_12.dll`, `cublasLt64_12.dll` | `nvidia-cublas-cu12` |
-| cuDNN 9 | `cudnn64_9.dll`, `cudnn_ops64_9.dll` | `nvidia-cudnn-cu12` |
+1. Install Ollama from <https://ollama.com/download>.
+2. Open PowerShell and run `ollama pull qwen2.5:3b` (1.9 GB).
 
-Both are in `requirements.txt`, so `pip` installs them into the virtual
-environment. You do **not** need to install the CUDA Toolkit or edit `PATH`:
-`dictate.py` adds the DLL folders to its own `PATH` at startup.
+voicetexts notices by itself within a few seconds. No restart is needed.
 
-## Setup
+### Update or uninstall
 
-In PowerShell, install Ollama:
+To update, run the new installer. To remove the app, use **Settings > Apps >
+Installed apps**. Quit voicetexts first. The uninstaller asks whether to delete your
+settings, dictionary, snippets, tones and log too. **No** is the default and keeps
+them. It leaves these, which other programs may share:
 
-```powershell
-winget install Ollama.Ollama
-```
+- the speech model, in `%USERPROFILE%\.cache\huggingface\hub`: delete the folders
+  that start with `models--mobiuslabsgmbh--faster-whisper` or
+  `models--Systran--faster-whisper`
+- Ollama and its models: `ollama rm qwen2.5:3b`, then uninstall Ollama
 
-Open a new PowerShell window so `ollama` is on `PATH`, then download the cleanup
-model:
+## Privacy
 
-```powershell
-ollama pull qwen2.5:3b
-```
+Everything runs on your computer. Your voice, the text and your settings are never
+sent anywhere. The microphone is only used while you hold a hotkey, the sound stays in
+memory, and dictated text is never written to the log.
 
-Then, from the project folder:
+The internet is used only for these downloads. They send no text or sound, but the
+servers see your IP address, as with any download:
 
-```powershell
-py -3.13 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python dictate.py
-```
+| When | What | From |
+|------|------|------|
+| Installation, with an NVIDIA GPU | CUDA library, 553 MB, checked by its SHA-256 | pypi.org |
+| First run | Speech model, 1.6 GB or 0.5 GB | huggingface.co |
+| Set up by you | Ollama and `qwen2.5:3b` | ollama.com |
 
-The first run downloads the speech model (about 1.6 GB) to
-`%USERPROFILE%\.cache\huggingface`. The first load of the cleanup model after
-downloading it can take over a minute. Later starts load it in seconds.
-
-## Offline use
-
-The internet is needed only for the downloads above. `dictate.py` sends the
-transcript, and in command mode the selected text, only to Ollama on this computer
-(`127.0.0.1`) and ignores proxy settings.
+After that, the app works without the internet. It sends the transcript, and in
+command mode the selected text, only to Ollama on this computer (`127.0.0.1`) and
+ignores proxy settings.
 
 Ollama is a separate program with its own network behaviour:
 
@@ -84,27 +89,10 @@ Ollama is a separate program with its own network behaviour:
 - To turn off Ollama's cloud features, run `setx OLLAMA_NO_CLOUD 1` and restart
   Ollama. `dictate.py` does not use them.
 
-## Start without a console window
-
-Run these once in PowerShell, from the project folder, to make a desktop
-shortcut:
-
-```powershell
-$here = (Get-Location).Path
-$desktop = [Environment]::GetFolderPath('Desktop')
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desktop\voicetexts.lnk")
-$link.TargetPath = "$here\.venv\Scripts\pythonw.exe"
-$link.Arguments = "`"$here\dictate.py`""
-$link.WorkingDirectory = $here
-$link.Save()
-```
-
-Double-click the shortcut. Run the commands again if you move the project folder.
-Only one copy runs at a time: starting it again does nothing.
-
 ## Use
 
-1. Wait for the tray icon to turn green. Windows may put it behind the `^` arrow
+1. Start voicetexts from the Start menu and wait for the tray icon to turn green.
+   Only one copy runs at a time. Windows may put it behind the `^` arrow
    next to the clock; drag it onto the taskbar to keep it visible.
 2. Click into the app where you want the text.
 3. Hold Right Ctrl, speak, release. To edit selected text instead, use
@@ -115,7 +103,7 @@ in memory and is never written to disk.
 
 | Tray icon | State | Meaning |
 |-----------|-------|---------|
-| Grey | loading | The models are loading. The hotkeys do nothing yet. |
+| Grey | loading | The models are loading or being downloaded. The hotkeys do nothing yet. |
 | Green | ready | Waiting for you. |
 | Red with a white dot | recording | The microphone is recording. |
 | Blue with a white dot | command | The microphone is recording a command. |
@@ -135,26 +123,12 @@ Right-click the tray icon for the menu:
   remembered.
 - **Command mode**: tick to turn [command mode](#command-mode) on, untick to turn
   it off. It is on at first, and the choice is remembered.
+- **Set up Ollama**: how to turn on cleanup and command mode. Shown only while Ollama
+  or its model is missing.
 - **Edit dictionary**: open your [personal dictionary](#personal-dictionary).
 - **Edit snippets**: open your [voice snippets](#voice-snippets).
 - **Edit tones**: open your [tones by app](#tone-by-app).
 - **Quit**: stop the app.
-
-## Run in a console
-
-`.venv\Scripts\python dictate.py` runs the same app with a console, and Ctrl+C
-also quits. The console shows the raw text, the cleaned text and the time for
-each stage:
-
-```
-Transcribing 4.2s of audio...
-Raw:     Let's meet at 5, no, 6 o'clock tomorrow.
-Cleaned: Let's meet at 6 o'clock tomorrow.
-Times:   transcribe 0.91s | cleanup 0.20s | paste 0.31s
-```
-
-The language is detected automatically. To force one, set `LANGUAGE = "en"` (or
-another code) near the top of `dictate.py`.
 
 ## Files and log
 
@@ -411,8 +385,16 @@ Ollama unloads the model 30 minutes after the last dictation. The next one is
 then pasted raw while the model reloads, and cleanup works again after that. To
 free its video memory sooner, run `ollama stop qwen2.5:3b`.
 
-## Limitations
+## Known limits
 
+- **Without an NVIDIA GPU**, the model `small` runs on the processor. A short sentence
+  took 2.8 seconds on a Core i7-14650HX, against 0.5 on the RTX 4060 Laptop. Older
+  laptops will be slower. The tray icon then says "on the CPU, slower".
+- AMD and Intel GPUs are not used for speech.
+- If the NVIDIA GPU cannot be used, for example because other programs fill its memory,
+  the app uses the processor until you start it again.
+- The installer and the app are not signed, so Windows or a virus scanner may warn.
+- Not tested on a PC without Python, without an NVIDIA GPU, or with Windows 10.
 - Only a **text** clipboard is restored. An image or copied files on the
   clipboard are lost when you dictate or give a command.
 - If Windows clipboard history (Win+V) is on, dictated text appears in it, and so do
@@ -444,12 +426,16 @@ Cleanup limitations:
 
 ## Troubleshooting
 
-Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
+The installed app has no console. Look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
 
 - No tray icon after starting: look behind the `^` arrow, then in the log. If the
-  log says nothing, run the app in a console to see the messages.
+  log says nothing, [run from source](#run-from-source) to see the messages.
 - Cleanup seems to do nothing: the log shows `Cleanup unavailable` or
   `Cleanup skipped` with the reason.
+- The tray icon says "on the CPU" although you have an NVIDIA GPU: update the NVIDIA
+  driver, then run the installer again and tick **Use the NVIDIA GPU**.
+- The speech model could not be downloaded: check the internet connection and the free
+  disk space, quit, and start again.
 - `Library cublas64_12.dll is not found or cannot be loaded`: run the
   `pip install -r requirements.txt` step again inside `.venv`.
 - `DLL load failed` while importing `ctranslate2`: install the Visual C++
@@ -462,6 +448,113 @@ Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
 - `Ollama error: HTTP Error 404`: run `ollama pull qwen2.5:3b`.
 - `the model changed your words`: the check refused the reply. The raw
   transcript was pasted.
+
+## Video memory
+
+Measured on the 8 GB RTX 4060 Laptop:
+
+| Loaded | VRAM used |
+|--------|-----------|
+| Language model only | 2411 MiB |
+| Language model and speech model | 4656 MiB |
+| Peak during a command on 1921 words | 4752 MiB of 8188 MiB |
+
+Dictation and command mode share one language model with one context size (8192
+tokens), so switching between them does not reload it.
+
+## Run from source
+
+This needs [Python](https://www.python.org/downloads/) 3.13, 64-bit (tested: 3.13.2),
+the [Microsoft Visual C++ Redistributable
+x64](https://aka.ms/vs/17/release/vc_redist.x64.exe), and 10 GB of free disk space. In
+PowerShell, install Ollama (tested: 0.40.26):
+
+```powershell
+winget install Ollama.Ollama
+```
+
+Open a new PowerShell window so `ollama` is on `PATH`, then download the cleanup
+model:
+
+```powershell
+ollama pull qwen2.5:3b
+```
+
+Then, from the project folder:
+
+```powershell
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python dictate.py
+```
+
+The first run downloads the speech model (about 1.6 GB) to
+`%USERPROFILE%\.cache\huggingface`. The first load of the cleanup model after
+downloading it can take over a minute. Later starts load it in seconds.
+
+### CUDA libraries
+
+faster-whisper needs these NVIDIA libraries for CUDA 12:
+
+| Library | Main DLLs | pip package |
+|---------|-----------|-------------|
+| cuBLAS | `cublas64_12.dll`, `cublasLt64_12.dll` | `nvidia-cublas-cu12` |
+| cuDNN 9 | `cudnn64_9.dll`, `cudnn_ops64_9.dll` | `nvidia-cudnn-cu12` |
+
+Both are in `requirements.txt`, so `pip` installs them into the virtual
+environment. In tests, only cuBLAS was loaded, so the installer leaves cuDNN out. You do **not** need to install the CUDA Toolkit or edit `PATH`:
+`dictate.py` adds the DLL folders to its own `PATH` at startup.
+
+### Start without a console window
+
+Run these once in PowerShell, from the project folder, to make a desktop
+shortcut:
+
+```powershell
+$here = (Get-Location).Path
+$desktop = [Environment]::GetFolderPath('Desktop')
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$desktop\voicetexts.lnk")
+$link.TargetPath = "$here\.venv\Scripts\pythonw.exe"
+$link.Arguments = "`"$here\dictate.py`""
+$link.WorkingDirectory = $here
+$link.Save()
+```
+
+Double-click the shortcut. Run the commands again if you move the project folder.
+Only one copy runs at a time: starting it again does nothing.
+
+### Run in a console
+
+`.venv\Scripts\python dictate.py` runs the same app with a console, and Ctrl+C
+also quits. The console shows the raw text, the cleaned text and the time for
+each stage:
+
+```
+Transcribing 4.2s of audio...
+Raw:     Let's meet at 5, no, 6 o'clock tomorrow.
+Cleaned: Let's meet at 6 o'clock tomorrow.
+Times:   transcribe 0.91s | cleanup 0.20s | paste 0.31s
+```
+
+The language is detected automatically. To force one, set `LANGUAGE = "en"` (or
+another code) near the top of `dictate.py`.
+
+### Build the installer
+
+```powershell
+.venv\Scripts\python -m pip install pyinstaller==6.22.3
+winget install JRSoftware.InnoSetup
+.venv\Scripts\python installer\build.py
+```
+
+This takes about 3 minutes and writes the app folder (190 MB) and the installer
+(50 MB) to `dist`, which is not committed.
+
+NVIDIA's CUDA files are not in the installer. All of them take 1.9 GB, but only cuBLAS
+(771 MB, 553 MB to download) is used. Including cuBLAS would make the installer about
+590 MB for everybody. Instead, the installer downloads NVIDIA's own package from
+pypi.org, on PCs with an NVIDIA driver only. The price is that such an installation
+needs the internet.
 
 ## Tests
 
@@ -499,3 +592,28 @@ an "Um" in one of the 7 sentences.
 
 In none of these cases was anything answered or carried out. The pasted words
 were the spoken ones.
+
+`test_firstrun` needs no GPU or Ollama. `test_dialog` needs a desktop session.
+
+## Licenses
+
+The installer puts the license texts in the `licenses` folder of the app. `INDEX.txt`
+lists every component. The main ones:
+
+| Component | License |
+|-----------|---------|
+| pystray, pynput | LGPL-3.0 |
+| faster-whisper, CTranslate2, ONNX Runtime, sounddevice, PortAudio | MIT |
+| Whisper speech models | MIT |
+| NumPy, pyperclip | BSD |
+| Pillow | MIT-CMU |
+| tokenizers, huggingface_hub | Apache-2.0 |
+| Python | PSF-2.0 |
+| PyInstaller | GPL-2.0, with an exception for the programs it packages |
+| NVIDIA cuBLAS (downloaded) | NVIDIA's own license |
+| Ollama (installed by you) | MIT |
+| `qwen2.5:3b` (downloaded by you) | Qwen Research License: **not for commercial use** |
+
+pystray and pynput are included as plain files, in `_internal\pystray` and
+`_internal\pynput`, so that you can replace them with your own version. FFmpeg, which
+faster-whisper normally brings along, is not included.
