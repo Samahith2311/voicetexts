@@ -3,7 +3,6 @@
 Its contents are private. Never give them to the logger.
 """
 
-import logging
 import re
 import unicodedata
 
@@ -30,27 +29,15 @@ Whisper
 Claude Code
 """
 
-log = logging.getLogger("voicetexts")
-
 
 def create(path=DICTIONARY_FILE):
     """Write the starter file unless there is already one."""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("x", encoding="utf-8") as file:
-            file.write(STARTER)
-    except OSError as error:
-        if not path.is_file():
-            log.warning("Cannot create the dictionary (%s)", type(error).__name__)
+    runtime.create_file(path, STARTER)
 
 
-def parse_line(line):
+def parse_line(text):
     """Return (heard or None, term) for a usable line, or None for any other."""
-    try:
-        text = line.decode("utf-8-sig").strip()
-    except UnicodeDecodeError:
-        return None
-    if not text or text.startswith("#") or len(text) > MAX_LINE or not text.isprintable():
+    if len(text) > MAX_LINE or not text.isprintable():
         return None
     parts = [part.strip() for part in text.split(ARROW)]
     if len(parts) > 2 or not all(parts):
@@ -88,13 +75,6 @@ def replace(text, replacements):
 
 def load(path=DICTIONARY_FILE):
     """Return (terms, [(heard, correct)]). Bad lines and a missing file are skipped."""
-    try:
-        lines = path.read_bytes().splitlines()
-    except FileNotFoundError:
-        return [], []
-    except OSError as error:
-        log.warning("Cannot read the dictionary (%s)", type(error).__name__)
-        return [], []
-    entries = [entry for entry in map(parse_line, lines) if entry]
+    entries = [entry for entry in map(parse_line, runtime.read_lines(path)) if entry]
     terms = list(dict.fromkeys(term for _, term in entries))  # no repeats, same order
     return terms, [(heard, term) for heard, term in entries if heard]

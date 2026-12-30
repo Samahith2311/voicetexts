@@ -1,4 +1,4 @@
-"""What the app needs to run without a console: settings, log and single copy.
+"""What the app needs to run without a console: its files, log and single copy.
 
 Standard library only, so it can be set up before anything else is imported.
 """
@@ -80,6 +80,40 @@ def save_cleanup(value, path=SETTINGS_FILE):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps({"cleanup": value}), encoding="utf-8")
     os.replace(temporary, path)  # never leaves a half-written file
+
+
+def create_file(path, text):
+    """Write a starter file unless there is already one."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:
+            file.write(text)
+    except OSError as error:
+        if not path.is_file():
+            log.warning("Cannot create %s (%s)", path.name, type(error).__name__)
+
+
+def read_lines(path):
+    """The lines of a file the user edits, without blanks, # comments and non-UTF-8.
+
+    The contents are private: a problem is logged without them.
+    """
+    try:
+        lines = path.read_bytes().splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        log.warning("Cannot read %s (%s)", path.name, type(error).__name__)
+        return []
+    usable = []
+    for line in lines:
+        try:
+            text = line.decode("utf-8-sig").strip()
+        except UnicodeDecodeError:
+            continue
+        if text and not text.startswith("#"):
+            usable.append(text)
+    return usable
 
 
 def claim_single_instance(name=INSTANCE_NAME):
