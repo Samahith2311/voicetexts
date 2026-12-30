@@ -498,12 +498,89 @@ class AppTests(unittest.TestCase):
             self.worker.run_all()
         self.assertEqual(self.shown[-1], "error")
 
+    def test_a_command_gets_the_window_that_had_focus_at_the_key_release(self):
+        self.app.handle("ready", "model")
+        with mock.patch.object(dictate.tones, "GetForegroundWindow", return_value=77), \
+             mock.patch.object(dictate, "process") as process, \
+             mock.patch.object(dictate, "process_command", return_value="") as process_command:
+            self.app.handle("command", True)
+            self.app.handle("command", True)
+            self.app.handle("command", False)
+            self.worker.run_all()
+        process_command.assert_called_once_with("model", "audio", 77)
+        process.assert_not_called()
+        self.assertEqual(self.shown, ["ready", "command", "processing", "ready"])
+
+    def test_a_command_that_is_not_carried_out_shows_an_error_and_why(self):
+        self.app.handle("ready", "model")
+        with mock.patch.object(dictate, "process_command", return_value="no text is selected"):
+            self.app.handle("command", True)
+            self.app.handle("command", False)
+            self.worker.run_all()
+        self.assertEqual(self.shown[-1], "error")
+        self.assertEqual(self.app.status.reason, "no text is selected")
+
+    def test_the_other_hotkey_does_nothing_during_a_recording(self):
+        self.app.handle("ready", "model")
+        for first, other, state in (("key", "command", "recording"), ("command", "key", "command")):
+            self.app.handle(first, True)
+            self.app.handle(other, True)
+            self.app.handle(other, False)
+            self.assertTrue(self.recorder.recording)
+            self.assertEqual(self.shown[-1], state)
+            self.app.handle(first, False)
+            self.assertFalse(self.recorder.recording)
+        self.assertEqual(self.recorder.starts, 2)
+
     def test_quit_stops_a_recording_in_progress(self):
         self.app.handle("ready", "model")
         self.app.handle("key", True)
         self.assertFalse(self.app.handle("quit"))
         self.assertFalse(self.recorder.recording)
         self.assertEqual(self.worker.jobs, [])
+
+
+class CommandKeyTests(unittest.TestCase):
+    DOWN, UP = 0x0100, 0x0101
+    F9 = dictate.COMMAND_HOTKEY.value.vk
+
+    def setUp(self):
+        self.events, self.modifier = Queue(), False
+        self.key = dictate.CommandKey(self.events)
+        self.enterContext(
+            mock.patch.object(dictate, "modifier_is_down", lambda: self.modifier)
+        )
+
+    def queued(self):
+        return [self.events.get_nowait() for _ in range(self.events.qsize())]
+
+    def test_the_key_is_queued_and_kept_from_the_app(self):
+        self.assertTrue(self.key.takes(self.DOWN, self.F9))
+        self.assertTrue(self.key.takes(self.DOWN, self.F9))  # key repeat
+        self.assertTrue(self.key.takes(self.UP, self.F9))
+        self.assertEqual(
+            self.queued(), [("command", True), ("command", True), ("command", False)]
+        )
+
+    def test_other_keys_and_shortcuts_with_the_key_reach_the_app(self):
+        self.assertFalse(self.key.takes(self.DOWN, 0x41))
+        self.modifier = True
+        self.assertFalse(self.key.takes(self.DOWN, self.F9))
+        self.assertFalse(self.key.takes(self.UP, self.F9))
+        self.assertEqual(self.queued(), [])
+
+    def test_the_key_reaches_the_app_while_command_mode_is_off(self):
+        with mock.patch.object(dictate, "COMMAND_MODE", False):
+            self.assertFalse(self.key.takes(self.DOWN, self.F9))
+            self.assertFalse(self.key.takes(self.UP, self.F9))
+        self.assertEqual(self.queued(), [])
+
+    def test_a_release_is_seen_even_if_the_mode_was_switched_off_meanwhile(self):
+        self.key.takes(self.DOWN, self.F9)
+        self.modifier = True
+        with mock.patch.object(dictate, "COMMAND_MODE", False):
+            self.assertTrue(self.key.takes(self.UP, self.F9))
+        self.assertEqual(self.queued()[-1], ("command", False))
 
 
 class MenuActionTests(TempFolder):

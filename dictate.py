@@ -3,6 +3,7 @@
 Runs in the system tray. Start it with pythonw.exe to have no console window.
 """
 
+import ctypes
 import json
 import logging
 import os
@@ -43,6 +44,10 @@ import snippets
 import tones
 import ui
 
+GetAsyncKeyState = ui.bind(
+    ctypes.WinDLL("user32"), "GetAsyncKeyState", ctypes.c_short, ctypes.c_int
+)
+
 log = logging.getLogger("voicetexts")  # never give it dictated text or program names
 
 SETTINGS_FILE = runtime.SETTINGS_FILE
@@ -52,6 +57,7 @@ TONES_FILE = tones.TONES_FILE
 MODEL_NAME = "large-v3-turbo"
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
+COMMAND_HOTKEY = keyboard.Key.f9  # not Right Alt: many layouts type with it (AltGr)
 SAMPLE_RATE = 16000  # what Whisper expects
 MIN_SECONDS = 0.3  # shorter recordings are treated as accidental taps
 PASTE_SETTLE_SECONDS = 0.3  # time for the target app to read the clipboard
@@ -61,6 +67,7 @@ VK_C, VK_V = 0x43, 0x56
 CLEANUP = True  # False pastes the raw transcript. The tray menu's saved choice wins.
 CLEANUP_MODEL = "qwen2.5:3b"
 CLEANUP_TIMEOUT_SECONDS = 3.0  # after this the raw transcript is pasted
+COMMAND_MODE = True  # hold COMMAND_HOTKEY to edit the selected text
 COMMAND_MODEL = CLEANUP_MODEL  # edits selected text in command mode
 COMMAND_TIMEOUT_SECONDS = 20.0  # after this the selected text is left as it is
 NUM_CTX = 8192  # one size for both uses: another one makes Ollama reload the model
@@ -602,12 +609,38 @@ def process_command(model, audio, window):
     return reason
 
 
+def modifier_is_down():
+    """True while Shift, Ctrl, Alt or a Windows key is held."""
+    return any(GetAsyncKeyState(key) < 0 for key in (0x10, 0x11, 0x12, 0x5B, 0x5C))
+
+
+class CommandKey:
+    """Queues the command hotkey and decides whether to keep it from the focused app.
+
+    An app would otherwise act on it: F9 sets a breakpoint in VS Code, for example.
+    """
+
+    def __init__(self, events):
+        self._events, self._held = events, False
+
+    def takes(self, message, virtual_key):
+        """Handle one keyboard event. Return True if the app must not get it."""
+        if virtual_key != COMMAND_HOTKEY.value.vk:
+            return False
+        if not self._held and (not COMMAND_MODE or modifier_is_down()):
+            return False  # the mode is off, or it is a shortcut such as Ctrl+F9
+        self._held = message in (0x0100, 0x0104)  # WM_KEYDOWN, WM_SYSKEYDOWN
+        self._events.put(("command", self._held))
+        return True
+
+
 class App:
-    """Connects the hotkey, the recorder and the worker to the shown state."""
+    """Connects the hotkeys, the recorder and the worker to the shown state."""
 
     def __init__(self, recorder, status, worker):
         self.recorder, self.status, self.worker = recorder, status, worker
-        self.model = None  # the hotkey is ignored until this has loaded
+        self.model = None  # the hotkeys are ignored until this has loaded
+        self._kind = None  # which of them started the recording: "key" or "command"
 
     def handle(self, kind, value=None):
         """Act on one event. Return False when the app should quit."""
@@ -621,27 +654,40 @@ class App:
             print("Ready. Hold Right Ctrl to dictate. Press Ctrl+C here to quit.")
         elif kind == "failed":
             self.status.error()
-        elif kind == "key" and self.model is not None:
-            self._key(value)
+        elif kind in ("key", "command") and self.model is not None:
+            self._key(kind, value)
         return True
 
-    def _key(self, pressed):
+    def _key(self, kind, pressed):
+        if self.recorder.recording and kind != self._kind:
+            return  # the other hotkey is held
+        self._kind = kind
         # Read before the recorder stops, which takes a moment.
-        program = None if pressed else tones.focused_program()
+        if kind == "command":
+            job, focus = self._command, tones.GetForegroundWindow()
+        else:
+            job, focus = self._dictation, None if pressed else tones.focused_program()
         try:
-            handle_key(pressed, self.recorder, lambda audio: self._submit(audio, program))
+            handle_key(pressed, self.recorder, lambda audio: self._submit(job, audio, focus))
         except Exception as error:  # e.g. no microphone: report and carry on
             print(f"Microphone error: {error}")
             log.exception("Microphone error")
             self.status.error()
         else:
-            self.status.set_recording(self.recorder.recording)
+            self.status.set_recording(self.recorder.recording, command=kind == "command")
 
-    def _submit(self, audio, program):
+    def _submit(self, job, audio, focus):
         self.status.processing_started()
-        self.worker.submit(self._process, audio, program)
+        self.worker.submit(job, audio, focus)
 
-    def _process(self, audio, program):
+    def _command(self, audio, window):
+        reason = "something failed"
+        try:
+            reason = process_command(self.model, audio, window)
+        finally:
+            self.status.processing_done(not reason, reason)
+
+    def _dictation(self, audio, program):
         ok = False
         try:
             ok = process(self.model, audio, program)
@@ -730,9 +776,16 @@ def main():
         indicator.show(state)
 
     status = ui.Status(show)
+    command_key = CommandKey(events)
+
+    def keep_command_key(message, data):
+        if command_key.takes(message, data.vkCode):
+            listener.suppress_event()
+
     listener = keyboard.Listener(
         on_press=lambda key: events.put(("key", True)) if key == HOTKEY else None,
         on_release=lambda key: events.put(("key", False)) if key == HOTKEY else None,
+        win32_event_filter=keep_command_key,
     )
     try:
         tray.start()
