@@ -220,6 +220,8 @@ checked before it is used:
 - With a correction word, at least 30% as many words as the non-filler words
   spoken must remain.
 - The text may not be switched to all capitals.
+- A dictionary term that was spelled right in the transcript must keep its exact
+  capitals and punctuation, unless a self-correction removed it.
 
 Ollama unloads the model 30 minutes after the last dictation. The next one is
 then pasted raw while the model reloads, and cleanup works again after that. To
