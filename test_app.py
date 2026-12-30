@@ -24,7 +24,7 @@ import dictate
 import runtime
 import ui
 from test_dictate import (
-    FakeModel, FakeOllama, FakeRecorder, audio, temp_dictionary, temp_snippets,
+    FakeModel, FakeOllama, FakeRecorder, audio, temp_dictionary, temp_snippets, temp_tones,
 )
 
 HERE = Path(__file__).parent
@@ -104,10 +104,12 @@ class PrivacyTests(unittest.TestCase):
 
     SECRET = "zebra pineapple confidential"
     TERM = "Quetzalcoatl"
+    PROGRAM = "papayachat.exe"
 
     def setUp(self):
         temp_dictionary(self, f"mango sorbet -> {self.TERM}\n")
         temp_snippets(self, "walnut trigger -> hazelnut snippet\n")
+        temp_tones(self, f"{self.PROGRAM} -> casual\n")
 
     def logged(self, model, paste=None, **server):
         stream = io.StringIO()
@@ -120,14 +122,15 @@ class PrivacyTests(unittest.TestCase):
             with FakeOllama(**server), \
                  mock.patch.object(dictate, "paste_text", paste or (lambda text: None)), \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                ok = dictate.process(model, audio(1))
+                ok = dictate.process(model, audio(1), self.PROGRAM)
         finally:
             root.removeHandler(handler)
             root.setLevel(level)
         return ok, stream.getvalue()
 
     def assert_private(self, log):
-        for word in [*self.SECRET.split(), self.TERM, "mango", "sorbet", "walnut", "hazelnut"]:
+        for word in [*self.SECRET.split(), self.TERM, "mango", "sorbet", "walnut", "hazelnut",
+                     "papayachat", "casual"]:
             self.assertNotIn(word, log)
 
     def test_successful_dictation(self):
@@ -175,6 +178,14 @@ class PrivacyTests(unittest.TestCase):
         model = mock.Mock()
         model.transcribe.side_effect = ValueError(f"bad hint {self.TERM!r}")
         ok, log = self.logged(model)
+        self.assertFalse(ok)
+        self.assertIn("ValueError", log)
+        self.assert_private(log)
+
+    def test_tone_error_is_logged_without_the_program_or_the_tone(self):
+        error = ValueError(f"cannot use casual for {self.PROGRAM}")
+        with mock.patch.object(dictate.tones, "load", side_effect=error):
+            ok, log = self.logged(FakeModel(self.SECRET))
         self.assertFalse(ok)
         self.assertIn("ValueError", log)
         self.assert_private(log)
@@ -362,6 +373,10 @@ class AppTests(unittest.TestCase):
         self.shown, self.worker, self.recorder = [], LaterWorker(), FakeRecorder()
         self.app = dictate.App(self.recorder, ui.Status(self.shown.append), self.worker)
         self.enterContext(redirect_stdout(io.StringIO()))
+        self.focus = "chat.exe"
+        self.enterContext(
+            mock.patch.object(dictate.tones, "focused_program", lambda: self.focus)
+        )
 
     def dictate_once(self):
         self.app.handle("key", True)
@@ -373,8 +388,28 @@ class AppTests(unittest.TestCase):
         with mock.patch.object(dictate, "process", return_value=True) as process:
             self.dictate_once()
             self.worker.run_all()
-        process.assert_called_once_with("model", "audio")
+        process.assert_called_once_with("model", "audio", "chat.exe")
         self.assertEqual(self.shown, ["ready", "recording", "processing", "ready"])
+
+    def test_each_dictation_keeps_the_program_that_had_focus_at_the_key_release(self):
+        self.app.handle("ready", "model")
+        self.focus = "before.exe"
+        self.app.handle("key", True)
+        self.focus = "first.exe"
+
+        def stop():  # stopping takes a moment: the user may already be elsewhere
+            self.recorder.recording, self.focus = False, "second.exe"
+            return "audio"
+
+        with mock.patch.object(self.recorder, "stop", stop), \
+             mock.patch.object(dictate, "process", return_value=True) as process:
+            self.app.handle("key", False)
+            self.dictate_once()
+            self.focus = "later.exe"
+            self.worker.run_all()
+        self.assertEqual(
+            [call.args[2] for call in process.call_args_list], ["first.exe", "second.exe"]
+        )
 
     def test_keys_do_nothing_until_the_model_is_ready(self):
         self.dictate_once()

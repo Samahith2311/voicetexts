@@ -41,11 +41,12 @@ import snippets
 import tones
 import ui
 
-log = logging.getLogger("voicetexts")  # never give it dictated text
+log = logging.getLogger("voicetexts")  # never give it dictated text or program names
 
 SETTINGS_FILE = runtime.SETTINGS_FILE
 DICTIONARY_FILE = dictionary.DICTIONARY_FILE
 SNIPPETS_FILE = snippets.SNIPPETS_FILE
+TONES_FILE = tones.TONES_FILE
 MODEL_NAME = "large-v3-turbo"
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
@@ -421,8 +422,11 @@ def handle_key(pressed, recorder, on_audio):
         on_audio(recorder.stop())
 
 
-def process(model, audio):
-    """Transcribe, clean up and paste. Return False if something went wrong."""
+def process(model, audio, program=None):
+    """Transcribe, clean up and paste. Return False if something went wrong.
+
+    program is the file name of the one that had focus, or None. It sets the tone.
+    """
     raw, terms = "", []
     try:
         seconds = len(audio) / SAMPLE_RATE
@@ -435,7 +439,11 @@ def process(model, audio):
             print(f"Ignored: too short or silent ({transcribed - started:.2f}s).")
             return True
         snippet = find_snippet(raw, snippets.load(SNIPPETS_FILE))  # picks up any edits
-        text, problem = (snippet, None) if snippet is not None else clean_up(raw, terms)
+        if snippet is not None:
+            text, problem = snippet, None
+        else:
+            tone = tones.load(TONES_FILE).get(program, tones.PLAIN)  # picks up any edits
+            text, problem = clean_up(raw, terms, tone)
         cleaned = time.perf_counter()
         print(f"Raw:     {raw}")
         if snippet is not None:
@@ -488,8 +496,10 @@ class App:
         return True
 
     def _key(self, pressed):
+        # Read before the recorder stops, which takes a moment.
+        program = None if pressed else tones.focused_program()
         try:
-            handle_key(pressed, self.recorder, self._submit)
+            handle_key(pressed, self.recorder, lambda audio: self._submit(audio, program))
         except Exception as error:  # e.g. no microphone: report and carry on
             print(f"Microphone error: {error}")
             log.exception("Microphone error")
@@ -497,14 +507,14 @@ class App:
         else:
             self.status.set_recording(self.recorder.recording)
 
-    def _submit(self, audio):
+    def _submit(self, audio, program):
         self.status.processing_started()
-        self.worker.submit(self._process, audio)
+        self.worker.submit(self._process, audio, program)
 
-    def _process(self, audio):
+    def _process(self, audio, program):
         ok = False
         try:
-            ok = process(self.model, audio)
+            ok = process(self.model, audio, program)
         finally:
             self.status.processing_done(ok)
 

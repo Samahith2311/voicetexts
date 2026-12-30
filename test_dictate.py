@@ -41,6 +41,10 @@ def temp_snippets(test, content=""):
     return temp_file(test, "SNIPPETS_FILE", content)
 
 
+def temp_tones(test, content=""):
+    return temp_file(test, "TONES_FILE", content)
+
+
 def audio(seconds):
     return np.zeros(int(seconds * dictate.SAMPLE_RATE), dtype=np.float32)
 
@@ -528,13 +532,14 @@ class ProcessTests(unittest.TestCase):
     def setUp(self):
         self.dictionary = temp_dictionary(self)
         self.snippets = temp_snippets(self)
+        self.tones = temp_tones(self, "chat.exe -> casual\nmail.exe -> formal\n")
 
-    def run_process(self, spoken, model=None, **server):
+    def run_process(self, spoken, model=None, program=None, **server):
         pasted, output = [], io.StringIO()
         with FakeOllama(**server) as self.ollama, \
              mock.patch.object(dictate, "paste_text", pasted.append), \
              contextlib.redirect_stdout(output):
-            dictate.process(model or FakeModel(spoken), audio(1))
+            dictate.process(model or FakeModel(spoken), audio(1), program)
         return pasted, output.getvalue()
 
     def test_uses_the_dictionary_for_the_hint_the_replacement_and_the_cleanup(self):
@@ -593,6 +598,40 @@ class ProcessTests(unittest.TestCase):
             self.assertEqual(self.run_process("my town")[0], ["Mysore"])
             self.snippets.unlink()
             self.assertEqual(self.run_process("my town")[0], ["my town"])
+
+    def sent_tone(self, program):
+        """The tone whose instructions reached the cleanup model."""
+        self.run_process("hello", program=program, reply="Hello.")
+        prompt = self.ollama.requests[0]["messages"][0]["content"]
+        return next(
+            tone for tone, extra in dictate.TONE_PROMPTS.items()
+            if prompt == dictate.CLEANUP_PROMPT + extra
+        )
+
+    def test_the_program_decides_the_tone_and_any_other_is_plain(self):
+        for program, tone in (
+            ("chat.exe", "casual"), ("mail.exe", "formal"), ("other.exe", "plain"), (None, "plain"),
+        ):
+            with self.subTest(program=program):
+                self.assertEqual(self.sent_tone(program), tone)
+
+    def test_picks_up_edited_tones_without_a_restart(self):
+        self.assertEqual(self.sent_tone("chat.exe"), "casual")
+        self.tones.write_text("chat.exe -> formal", encoding="utf-8")
+        self.assertEqual(self.sent_tone("chat.exe"), "formal")
+        self.tones.unlink()
+        self.assertEqual(self.sent_tone("chat.exe"), "plain")
+
+    def test_a_casual_reply_is_pasted_and_a_refused_one_gives_the_raw_text(self):
+        pasted, _ = self.run_process("Um, ask Priya.", program="chat.exe", reply="ask Priya")
+        self.assertEqual(pasted, ["ask Priya"])
+        pasted, _ = self.run_process("Um, ask Priya.", program="chat.exe", reply="ask priya")
+        self.assertEqual(pasted, ["Um, ask Priya."])
+
+    def test_a_snippet_ignores_the_tone(self):
+        self.snippets.write_text("my town -> Mysore", encoding="utf-8")
+        pasted, _ = self.run_process("My town.", program="chat.exe", reply="my town")
+        self.assertEqual((pasted, self.ollama.requests), (["Mysore"], []))
 
     def test_pastes_cleaned_text_and_prints_both_texts_and_stage_times(self):
         pasted, output = self.run_process("um hello there", reply="Hello there.")
