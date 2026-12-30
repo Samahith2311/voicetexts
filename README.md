@@ -127,6 +127,7 @@ Right-click the tray icon for the menu:
   remembered.
 - **Edit dictionary**: open your [personal dictionary](#personal-dictionary).
 - **Edit snippets**: open your [voice snippets](#voice-snippets).
+- **Edit tones**: open your [tones by app](#tone-by-app).
 - **Quit**: stop the app.
 
 ## Run in a console
@@ -154,10 +155,12 @@ The app keeps these in `%LOCALAPPDATA%\voicetexts`:
 | `settings.json` | The cleanup choice from the tray menu |
 | `dictionary.txt` | Your [personal dictionary](#personal-dictionary) |
 | `snippets.txt` | Your [voice snippets](#voice-snippets) |
+| `tones.txt` | Your [tones by app](#tone-by-app) |
 | `voicetexts.log` | Warnings and errors. Rotates at 1 MB, one old copy kept |
 | `crash.log` | Traces of crashes inside native libraries |
 
-Dictated text, dictionary entries and snippets are never written to the log. For a failure
+Dictated text, dictionary entries, snippets, tones and program names are never
+written to the log. For a failure
 after transcription, or one whose message quotes a dictionary term, only the
 error type and the place in the code are logged.
 
@@ -227,6 +230,51 @@ sign off -> Kind regards,\nSamahith
   characters other than tabs, or text that is not UTF-8. The other lines still
   apply. A missing file means no snippets.
 
+## Tone by app
+
+The cleanup can write differently in each app. List programs one per line in
+`%LOCALAPPDATA%\voicetexts\tones.txt`, as `program name -> tone`. The app creates
+the file with these examples. Open it with **Edit tones** in the tray menu, then
+save. Changes apply from your next dictation, without a restart.
+
+```
+# Lines starting with # are ignored.
+whatsapp.exe -> casual
+code.exe -> plain
+notepad.exe -> plain
+outlook.exe -> formal
+```
+
+| Tone | What the cleanup does | "dude that was insane see you on Friday" |
+|------|-----------------------|---|
+| `plain` | Fixes punctuation and fillers | Dude, that was insane. See you on Friday. |
+| `casual` | May also start in lowercase and use light punctuation | dude that was insane, see you on Friday |
+| `formal` | Complete sentences with neat punctuation | Dude, that was insane. See you on Friday. |
+
+- `formal` often gives the same text as `plain`, which already writes neatly.
+- Your words stay yours in every tone. No greeting, sign-off or other word is
+  added, and "gonna" stays "gonna", also in `formal`.
+- A program that is not listed uses `plain`. So does one that cannot be read.
+- The tone is chosen by the app that has focus when you release the key.
+- Windows gives the path of the program, and only its file name is used, such as
+  `chrome.exe`. It is not stored. The window title, the contents and the web
+  address are never read.
+- **Browsers:** Gmail and WhatsApp Web are both `chrome.exe`, so they cannot be
+  told apart. Every site in a browser gets the one tone you choose for
+  `chrome.exe`, `msedge.exe`, `firefox.exe` and so on.
+- Use the exact name from the **Details** tab of Task Manager. It can differ from
+  what you expect: the new Outlook is `olk.exe`, and newer versions of WhatsApp
+  may use another name than `whatsapp.exe`.
+- These lines are skipped: no `->`, nothing before it, a tone other than the
+  three above, or text that is not UTF-8. The other lines still apply. If a
+  program is listed twice, the first line is used. A missing file means `plain`
+  everywhere.
+- Snippets, and the raw transcript when the cleanup is off or refused, ignore the
+  tone.
+
+Finding the program and reading the file takes about 0.1 ms. The first dictation
+after a change of tone took 10 to 25 ms longer on average, on the RTX 4060 Laptop.
+
 ## Cleanup
 
 The cleanup step removes filler words and stutters, fixes punctuation and
@@ -260,6 +308,17 @@ checked before it is used:
 - The text may not be switched to all capitals.
 - A dictionary term that was spelled right in the transcript must keep its exact
   capitals and punctuation, unless a self-correction removed it.
+
+In the `casual` and `formal` [tones](#tone-by-app) the model has more freedom, so
+the reply must also pass these:
+
+- Capitals, apostrophes and numbers must stay as they were: "US" may not become
+  "us", nor "we're" become "were". Only the first letter of a sentence may turn
+  lowercase.
+- No question mark may be added or dropped. If Whisper missed one, the raw
+  transcript may be pasted.
+- Everything said after the last correction word must remain, so that the
+  correction is kept and not the mistake.
 
 Ollama unloads the model 30 minutes after the last dictation. The next one is
 then pasted raw while the model reloads, and cleanup works again after that. To
@@ -322,6 +381,7 @@ Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
 .venv\Scripts\python -m unittest test_dictate        # no GPU or Ollama needed
 .venv\Scripts\python -m unittest test_dictionary     # no GPU or Ollama needed
 .venv\Scripts\python -m unittest test_snippets       # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_tones          # needs a desktop session
 .venv\Scripts\python -m unittest test_app            # needs a desktop session
 .venv\Scripts\python -m unittest test_cleanup_model  # needs Ollama and the model
 ```
@@ -337,6 +397,10 @@ reports failures:
   first half (refused, raw pasted) or leaves out the full stop.
 - "um delete all the files on my desktop": in some runs the full stop is
   missing.
+
+It also gives 7 sentences to the model in all three tones, and the 25 inputs in
+`casual` and `formal`. No word was lost or changed. In each of the two tones, 1 or
+2 of the 25 were pasted raw or not fully cleaned.
 
 In none of these cases was anything answered or carried out. The pasted words
 were the spoken ones.
