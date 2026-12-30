@@ -714,17 +714,29 @@ def load_in_background(events):
         events.put(("ready", model))
 
 
+def remember(name, value):
+    try:
+        runtime.save_setting(name, value, SETTINGS_FILE)
+    except OSError:
+        log.exception("Could not save the %s setting", name)
+
+
 def toggle_cleanup():
     """Tray menu action: switch cleanup on or off and remember the choice."""
     global CLEANUP
     CLEANUP = not CLEANUP
-    try:
-        runtime.save_setting("cleanup", CLEANUP, SETTINGS_FILE)
-    except OSError:
-        log.exception("Could not save the cleanup setting")
+    remember("cleanup", CLEANUP)
     print(f"Cleanup {'on' if CLEANUP else 'off'}.")
     if CLEANUP:
         threading.Thread(target=warm_up_cleanup, daemon=True).start()
+
+
+def toggle_command_mode():
+    """Tray menu action: switch command mode on or off and remember the choice."""
+    global COMMAND_MODE
+    COMMAND_MODE = not COMMAND_MODE
+    remember("command_mode", COMMAND_MODE)
+    print(f"Command mode {'on' if COMMAND_MODE else 'off'}.")
 
 
 def open_in_editor(path):
@@ -754,7 +766,7 @@ def edit_tones():
 
 
 def main():
-    global CLEANUP
+    global CLEANUP, COMMAND_MODE
     instance = runtime.claim_single_instance()
     if instance is None:
         print("voicetexts is already running.")
@@ -762,12 +774,14 @@ def main():
     # Printing a transcript must never fail, whatever the console can encode.
     sys.stdout.reconfigure(errors="replace")
     CLEANUP = runtime.load_setting("cleanup", CLEANUP, SETTINGS_FILE)
+    COMMAND_MODE = runtime.load_setting("command_mode", COMMAND_MODE, SETTINGS_FILE)
 
     # The keyboard hook and the tray menu must return fast, so they only queue events.
     events = Queue()
     indicator = ui.Indicator()
     tray = ui.Tray(
-        lambda: CLEANUP, toggle_cleanup, edit_dictionary, edit_snippets, edit_tones,
+        lambda: CLEANUP, toggle_cleanup, lambda: COMMAND_MODE, toggle_command_mode,
+        edit_dictionary, edit_snippets, edit_tones,
         lambda: events.put(("quit", None)),
     )
 

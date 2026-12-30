@@ -365,16 +365,20 @@ class IndicatorTests(unittest.TestCase):
 
 class TrayTests(unittest.TestCase):
     def setUp(self):
-        self.cleanup, self.edits, self.quits = True, [], 0
+        self.cleanup, self.command, self.edits, self.quits = True, True, [], 0
 
         def toggle():
             self.cleanup = not self.cleanup
+
+        def toggle_command():
+            self.command = not self.command
 
         def quit_app():
             self.quits += 1
 
         self.tray = ui.Tray(
-            lambda: self.cleanup, toggle, lambda: self.edits.append("dictionary"),
+            lambda: self.cleanup, toggle, lambda: self.command, toggle_command,
+            lambda: self.edits.append("dictionary"),
             lambda: self.edits.append("snippets"), lambda: self.edits.append("tones"), quit_app,
         )
 
@@ -394,13 +398,13 @@ class TrayTests(unittest.TestCase):
         self.tray.show("ready")
         self.assertEqual(self.tray.icon.title, "voicetexts: ready")
 
-    def test_menu_has_the_cleanup_switch_the_files_and_quit(self):
+    def test_menu_has_the_switches_the_files_and_quit(self):
         items = self.tray.icon.menu.items
         self.assertEqual(
             [item.text for item in items],
-            ["Cleanup", "Edit dictionary", "Edit snippets", "Edit tones", "Quit"],
+            ["Cleanup", "Command mode", "Edit dictionary", "Edit snippets", "Edit tones", "Quit"],
         )
-        cleanup, edit_dictionary, edit_snippets, edit_tones, quit_item = items
+        cleanup, command, edit_dictionary, edit_snippets, edit_tones, quit_item = items
         edit_dictionary(self.tray.icon)
         self.assertEqual(self.edits, ["dictionary"])
         edit_snippets(self.tray.icon)
@@ -411,6 +415,10 @@ class TrayTests(unittest.TestCase):
         cleanup(self.tray.icon)
         self.assertFalse(self.cleanup)
         self.assertFalse(cleanup.checked)
+        self.assertTrue(command.checked)
+        command(self.tray.icon)
+        self.assertFalse(self.command)
+        self.assertFalse(command.checked)
         quit_item(self.tray.icon)
         self.assertEqual(self.quits, 1)
 
@@ -643,6 +651,19 @@ class MenuActionTests(TempFolder):
             self.assertTrue(dictate.CLEANUP)
             self.assertEqual(json.loads(path.read_text()), {"cleanup": True})
             self.assertTrue(loaded.wait(2))
+
+    def test_command_mode_is_on_at_first_and_switching_it_saves_the_choice(self):
+        self.assertIs(dictate.COMMAND_MODE, True)
+        path = self.folder / "settings.json"
+        path.write_text('{"cleanup": false}', encoding="utf-8")
+        with mock.patch.object(dictate, "COMMAND_MODE", True), \
+             mock.patch.object(dictate, "SETTINGS_FILE", path), redirect_stdout(io.StringIO()):
+            dictate.toggle_command_mode()
+            self.assertFalse(dictate.COMMAND_MODE)
+            dictate_settings = json.loads(path.read_text())
+            self.assertEqual(dictate_settings, {"cleanup": False, "command_mode": False})
+            dictate.toggle_command_mode()
+            self.assertTrue(dictate.COMMAND_MODE)
 
     def test_second_copy_leaves_without_loading_anything(self):
         output = io.StringIO()
