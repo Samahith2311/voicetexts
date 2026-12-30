@@ -186,8 +186,11 @@ super base -> Supabase
 
 A hint is not a guarantee. In a test with a synthetic Windows voice, the hint
 turned "versal" into "Vercel" and "Alima" into "Ollama". Real voices and other
-terms may differ, so add a `->` line for a word that stays wrong. The effect of
-the terms on the cleanup model has not been tested with the real model.
+terms may differ, so add a `->` line for a word that stays wrong.
+
+With the starter terms, `qwen2.5:3b` kept every term's spelling in 11 test
+sentences. The term "Whisper" did not capitalise the ordinary word "whisper": not
+in 30 synthetic voice clips, nor in 10 sentences given to the cleanup model.
 
 ## Cleanup
 
