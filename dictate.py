@@ -158,17 +158,35 @@ def in_order(some, all_words):
     return all(word in remaining for word in some)
 
 
-def is_faithful(raw, cleaned):
+def keeps_spelling(term, raw, cleaned):
+    """True if every use of term spelled exactly so in raw still is, or was removed."""
+    parts = words(term)
+
+    def count(text):
+        """How often the term appears spelled exactly so, and in any form."""
+        exact = len(re.findall(rf"(?<!\w){re.escape(term)}(?!\w)", text))
+        spoken = words(text)
+        starts = range(len(spoken) - len(parts) + 1)
+        return exact, sum(spoken[i:i + len(parts)] == parts for i in starts)
+
+    (exact, total), (exact_kept, total_kept) = count(raw), count(cleaned)
+    return exact - exact_kept <= max(total - total_kept, 0)
+
+
+def is_faithful(raw, cleaned, terms=()):
     """True if cleaned only removes what a cleanup may remove from raw.
 
     A small model sometimes answers, obeys or shortens the dictation despite the
     prompt. No word may be added or moved. Without a correction word, only
     fillers and stutters may go. With one, most of the text must still remain.
+    A dictionary term that was spelled right must stay that way.
     """
     spoken, kept = words(raw), words(cleaned)
     if len(kept) > 1 and cleaned.isupper() and not raw.isupper():
         return False  # it obeyed a dictated request to shout
     if not kept or not in_order(kept, spoken):
+        return False
+    if not all(keeps_spelling(term, raw, cleaned) for term in terms):
         return False
     sentence = " ".join(spoken)
     meaningful = [word for word, _ in groupby(words(FILLERS.sub(" ", sentence)))]  # no stutters
@@ -234,7 +252,7 @@ def clean_up(raw, terms=()):
         detail = error if isinstance(error, OSError) else type(error).__name__
         log.warning("Cleanup skipped: %s", detail)
         return raw, f"Ollama error: {error}"
-    if not is_faithful(raw, result["reply"]):
+    if not is_faithful(raw, result["reply"], terms):
         return raw, f"the model changed your words: {result['reply']!r}"
     return result["reply"], None
 

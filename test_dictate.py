@@ -201,15 +201,15 @@ def closed_port_url():
 
 
 class CleanupTests(unittest.TestCase):
-    def assert_raw(self, raw, **server):
+    def assert_raw(self, raw, terms=(), **server):
         with FakeOllama(**server):
-            text, problem = dictate.clean_up(raw)
+            text, problem = dictate.clean_up(raw, terms)
         self.assertEqual(text, raw)
         self.assertTrue(problem)
 
-    def assert_accepted(self, raw, reply):
+    def assert_accepted(self, raw, reply, terms=()):
         with FakeOllama(reply=reply):
-            self.assertEqual(dictate.clean_up(raw), (reply, None))
+            self.assertEqual(dictate.clean_up(raw, terms), (reply, None))
 
     def test_returns_the_cleaned_text(self):
         self.assert_accepted("um hello there how are you", "Hello there, how are you?")
@@ -321,6 +321,37 @@ class CleanupTests(unittest.TestCase):
             "the train was late so I missed the start of the meeting this morning",
             reply="I missed the meeting.",
         )
+
+    def test_changed_capitals_in_a_dictionary_term_are_rejected(self):
+        self.assert_raw("push it to GitHub", ["GitHub"], reply="Push it to github.")
+        self.assert_raw("ask Claude Code", ["Claude Code"], reply="Ask Claude code.")
+
+    def test_one_changed_dictionary_term_among_several_is_rejected(self):
+        self.assert_raw(
+            "GitHub is up, so use GitHub", ["Vercel", "GitHub"],
+            reply="GitHub is up, so use Github.",
+        )
+
+    def test_changed_punctuation_in_a_dictionary_term_is_rejected(self):
+        self.assert_raw("I write C# daily", ["C#"], reply="I write C daily.")
+        self.assert_raw("ask Claude Code", ["Claude Code"], reply="Ask Claude-Code.")
+
+    def test_accepts_a_dictionary_term_that_kept_its_spelling(self):
+        self.assert_accepted("um is GitHub's page up", "Is GitHub's page up?", ["GitHub"])
+
+    def test_accepts_a_dictionary_term_corrected_to_its_spelling(self):
+        self.assert_accepted("push it to github", "Push it to GitHub.", ["GitHub"])
+
+    def test_accepts_a_dictionary_term_dropped_by_a_self_correction(self):
+        self.assert_accepted(
+            "use GitHub, no, Vercel", "Use Vercel.", ["GitHub", "Vercel"]
+        )
+
+    def test_accepts_an_ordinary_word_that_is_also_a_dictionary_term(self):
+        self.assert_accepted("um it was a whisper", "It was a whisper.", ["Whisper"])
+
+    def test_accepts_a_removed_filler_that_joins_the_words_of_a_term(self):
+        self.assert_accepted("let Claude um code it", "Let Claude code it.", ["Claude Code"])
 
     def test_transcript_never_goes_through_a_proxy(self):
         proxy = {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9"}
