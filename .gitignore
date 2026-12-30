@@ -7,6 +7,10 @@ __pycache__/
 .env
 *.log
 
+# Built app and installer
+build/
+dist/
+
 # Recordings and downloaded models
 *.wav
 models/
