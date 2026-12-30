@@ -523,6 +523,7 @@ def load_in_background(events):
     """Load the models off the main thread, so that Quit works meanwhile."""
     dictionary.create(DICTIONARY_FILE)
     snippets.create(SNIPPETS_FILE)
+    tones.create(TONES_FILE)
     try:
         print(f"Loading {MODEL_NAME} on the GPU...")
         started = time.perf_counter()
@@ -570,6 +571,12 @@ def edit_snippets():
     open_in_editor(SNIPPETS_FILE)
 
 
+def edit_tones():
+    """Tray menu action: open the tones in the default text editor."""
+    tones.create(TONES_FILE)
+    open_in_editor(TONES_FILE)
+
+
 def main():
     global CLEANUP
     instance = runtime.claim_single_instance()
@@ -584,7 +591,7 @@ def main():
     events = Queue()
     indicator = ui.Indicator()
     tray = ui.Tray(
-        lambda: CLEANUP, toggle_cleanup, edit_dictionary, edit_snippets,
+        lambda: CLEANUP, toggle_cleanup, edit_dictionary, edit_snippets, edit_tones,
         lambda: events.put(("quit", None)),
     )
 
