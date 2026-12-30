@@ -3,8 +3,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import tones
+import ui
 
 
 class TempTones(unittest.TestCase):
@@ -66,6 +68,42 @@ class CreateTests(TempTones):
         self.load("mine.exe -> formal\n")
         tones.create(self.path)
         self.assertEqual(tones.load(self.path), {"mine.exe": "formal"})
+
+
+class FocusedProgramTests(unittest.TestCase):
+    def focused(self, window):
+        with mock.patch.object(tones, "GetForegroundWindow", return_value=window):
+            return tones.focused_program()
+
+    def test_gives_only_the_file_name_of_the_program_in_lower_case(self):
+        indicator = ui.Indicator()  # a real window of this process
+        self.addCleanup(indicator.close)
+        self.assertEqual(self.focused(indicator.hwnd), "python.exe")
+
+    def test_no_window_or_a_closed_one_gives_none(self):
+        indicator = ui.Indicator()
+        closed = indicator.hwnd
+        indicator.close()
+        for window in (None, closed):
+            self.assertIsNone(self.focused(window))
+
+    def test_a_program_that_cannot_be_read_gives_none(self):
+        indicator = ui.Indicator()
+        self.addCleanup(indicator.close)
+        with mock.patch.object(tones, "OpenProcess", return_value=None):
+            self.assertIsNone(self.focused(indicator.hwnd))
+
+    def test_a_store_app_is_named_instead_of_the_frame_windows_draws_around_it(self):
+        names = {1: "applicationframehost.exe", 2: "whatsapp.exe", None: None}
+        with mock.patch.object(tones, "program_name", names.get):
+            for inside, expected in ((2, "whatsapp.exe"), (None, None)):
+                with mock.patch.object(tones, "FindWindowEx", return_value=inside):
+                    self.assertEqual(self.focused(1), expected)
+
+    def test_never_uses_a_function_that_reads_window_titles(self):
+        source = Path(tones.__file__).read_text(encoding="utf-8")
+        for name in ("GetWindowText", "WM_GETTEXT", "InternalGetWindowText"):
+            self.assertNotIn(name, source)
 
 
 if __name__ == "__main__":
