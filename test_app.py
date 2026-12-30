@@ -302,18 +302,18 @@ class IndicatorTests(unittest.TestCase):
 
 class TrayTests(unittest.TestCase):
     def setUp(self):
-        self.cleanup, self.edits, self.quits = True, 0, 0
+        self.cleanup, self.edits, self.quits = True, [], 0
 
         def toggle():
             self.cleanup = not self.cleanup
 
-        def edit_dictionary():
-            self.edits += 1
-
         def quit_app():
             self.quits += 1
 
-        self.tray = ui.Tray(lambda: self.cleanup, toggle, edit_dictionary, quit_app)
+        self.tray = ui.Tray(
+            lambda: self.cleanup, toggle, lambda: self.edits.append("dictionary"),
+            lambda: self.edits.append("snippets"), quit_app,
+        )
 
     def test_each_state_looks_different_and_is_named(self):
         seen = set()
@@ -323,13 +323,17 @@ class TrayTests(unittest.TestCase):
             seen.add(self.tray.icon.icon.tobytes())
         self.assertEqual(len(seen), 5)
 
-    def test_menu_has_the_cleanup_switch_the_dictionary_and_quit(self):
-        cleanup, edit, quit_item = self.tray.icon.menu.items
+    def test_menu_has_the_cleanup_switch_both_files_and_quit(self):
+        items = self.tray.icon.menu.items
         self.assertEqual(
-            (cleanup.text, edit.text, quit_item.text), ("Cleanup", "Edit dictionary", "Quit")
+            [item.text for item in items],
+            ["Cleanup", "Edit dictionary", "Edit snippets", "Quit"],
         )
-        edit(self.tray.icon)
-        self.assertEqual(self.edits, 1)
+        cleanup, edit_dictionary, edit_snippets, quit_item = items
+        edit_dictionary(self.tray.icon)
+        self.assertEqual(self.edits, ["dictionary"])
+        edit_snippets(self.tray.icon)
+        self.assertEqual(self.edits, ["dictionary", "snippets"])
         self.assertTrue(cleanup.checked)
         cleanup(self.tray.icon)
         self.assertFalse(self.cleanup)
@@ -414,20 +418,30 @@ class MenuActionTests(TempFolder):
         opened.assert_called_once_with(path)
         self.assertTrue(path.is_file())
 
+    def test_edit_snippets_opens_the_file_creating_it_if_needed(self):
+        path = self.folder / "snippets.txt"
+        with mock.patch.object(dictate, "SNIPPETS_FILE", path), \
+             mock.patch.object(dictate.os, "startfile") as opened:
+            dictate.edit_snippets()
+        opened.assert_called_once_with(path)
+        self.assertTrue(path.is_file())
+
     def test_a_file_that_cannot_be_opened_is_logged(self):
         with mock.patch.object(dictate, "DICTIONARY_FILE", self.folder / "dictionary.txt"), \
              mock.patch.object(dictate.os, "startfile", side_effect=OSError("no editor")), \
              redirect_stdout(io.StringIO()), self.assertLogs("voicetexts", "ERROR"):
             dictate.edit_dictionary()
 
-    def test_loading_creates_the_dictionary(self):
-        path = self.folder / "dictionary.txt"
+    def test_loading_creates_the_dictionary_and_the_snippets(self):
+        path, snippets_path = self.folder / "dictionary.txt", self.folder / "snippets.txt"
         with mock.patch.object(dictate, "DICTIONARY_FILE", path), \
+             mock.patch.object(dictate, "SNIPPETS_FILE", snippets_path), \
              mock.patch.object(dictate, "load_model"), \
              mock.patch.object(dictate, "warm_up_cleanup"), \
              redirect_stdout(io.StringIO()):
             dictate.load_in_background(Queue())
         self.assertIn("Supabase", path.read_text(encoding="utf-8"))
+        self.assertIn("my github", snippets_path.read_text(encoding="utf-8"))
 
     def test_switching_cleanup_saves_it_and_loads_the_model_when_turned_on(self):
         path = self.folder / "settings.json"

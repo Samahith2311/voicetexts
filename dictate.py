@@ -443,6 +443,7 @@ class App:
 def load_in_background(events):
     """Load the models off the main thread, so that Quit works meanwhile."""
     dictionary.create(DICTIONARY_FILE)
+    snippets.create(SNIPPETS_FILE)
     try:
         print(f"Loading {MODEL_NAME} on the GPU...")
         started = time.perf_counter()
@@ -470,14 +471,24 @@ def toggle_cleanup():
         threading.Thread(target=warm_up_cleanup, daemon=True).start()
 
 
+def open_in_editor(path):
+    try:
+        os.startfile(path)
+    except OSError:
+        print(f"Could not open {path}")
+        log.exception("Could not open %s", path.name)
+
+
 def edit_dictionary():
     """Tray menu action: open the dictionary in the default text editor."""
     dictionary.create(DICTIONARY_FILE)
-    try:
-        os.startfile(DICTIONARY_FILE)
-    except OSError:
-        print(f"Could not open {DICTIONARY_FILE}")
-        log.exception("Could not open the dictionary")
+    open_in_editor(DICTIONARY_FILE)
+
+
+def edit_snippets():
+    """Tray menu action: open the snippets in the default text editor."""
+    snippets.create(SNIPPETS_FILE)
+    open_in_editor(SNIPPETS_FILE)
 
 
 def main():
@@ -494,7 +505,8 @@ def main():
     events = Queue()
     indicator = ui.Indicator()
     tray = ui.Tray(
-        lambda: CLEANUP, toggle_cleanup, edit_dictionary, lambda: events.put(("quit", None))
+        lambda: CLEANUP, toggle_cleanup, edit_dictionary, edit_snippets,
+        lambda: events.put(("quit", None)),
     )
 
     def show(state):
