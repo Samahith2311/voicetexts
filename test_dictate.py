@@ -21,16 +21,24 @@ import numpy as np
 import dictate
 
 
-def temp_dictionary(test, content=""):
-    """Point the app at a throwaway dictionary, never the user's own."""
+def temp_file(test, setting, content):
+    """Point a file setting of the app at a throwaway file, never the user's own."""
     folder = tempfile.TemporaryDirectory()
     test.addCleanup(folder.cleanup)
-    path = Path(folder.name) / "dictionary.txt"
+    path = Path(folder.name) / "file.txt"
     path.write_text(content, encoding="utf-8")
-    patch = mock.patch.object(dictate, "DICTIONARY_FILE", path)
+    patch = mock.patch.object(dictate, setting, path)
     patch.start()
     test.addCleanup(patch.stop)
     return path
+
+
+def temp_dictionary(test, content=""):
+    return temp_file(test, "DICTIONARY_FILE", content)
+
+
+def temp_snippets(test, content=""):
+    return temp_file(test, "SNIPPETS_FILE", content)
 
 
 def audio(seconds):
@@ -365,6 +373,34 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(ollama.requests, [])
 
 
+class FindSnippetTests(unittest.TestCase):
+    SAVED = [("my email", "me@example.com"), ("say please", "Pretty please"), ("My Email!", "2nd")]
+
+    def check(self, spoken, expected):
+        self.assertEqual(dictate.find_snippet(spoken, self.SAVED), expected)
+
+    def test_matches_whatever_the_capitals_punctuation_and_hyphens(self):
+        for spoken in ("my email", "My email.", "MY, EMAIL?!", "My e-mail."):
+            self.check(spoken, "me@example.com")
+
+    def test_a_trailing_please_is_ignored(self):
+        self.check("My email, please.", "me@example.com")
+
+    def test_a_trigger_may_itself_end_in_please(self):
+        self.check("Say please.", "Pretty please")
+        self.check("Say please, please.", "Pretty please")
+        self.check("Say.", None)
+
+    def test_a_trigger_inside_a_longer_sentence_is_left_alone(self):
+        for spoken in ("Send it to my email.", "My email is down.", "Please my email.",
+                       "My email. My email."):
+            self.check(spoken, None)
+
+    def test_text_without_words_matches_nothing(self):
+        for spoken in ("", "...", "Please."):
+            self.assertIsNone(dictate.find_snippet(spoken, [("!!!", "x"), *self.SAVED]))
+
+
 class WarmUpTests(unittest.TestCase):
     def setUp(self):
         self.dictionary = temp_dictionary(self, "Supabase\n")
@@ -401,6 +437,7 @@ class WarmUpTests(unittest.TestCase):
 class ProcessTests(unittest.TestCase):
     def setUp(self):
         self.dictionary = temp_dictionary(self)
+        self.snippets = temp_snippets(self)
 
     def run_process(self, spoken, model=None, **server):
         pasted, output = [], io.StringIO()
@@ -436,6 +473,36 @@ class ProcessTests(unittest.TestCase):
         self.dictionary.unlink()
         with mock.patch.object(dictate, "CLEANUP", False):
             self.assertEqual(self.run_process("hello")[0], ["hello"])
+
+    def test_pastes_a_snippet_unchanged_without_the_cleanup_model(self):
+        self.snippets.write_text(r"sign off -> um regards,\nsam", encoding="utf-8")
+        pasted, output = self.run_process("Sign off, please.", reply="Regards, Sam.")
+        self.assertEqual(pasted, ["um regards,\r\nsam"])
+        self.assertEqual(self.ollama.requests, [])
+        self.assertNotIn("regards", output)
+
+    def test_pastes_a_snippet_when_cleanup_is_off(self):
+        self.snippets.write_text("my town -> Mysore", encoding="utf-8")
+        with mock.patch.object(dictate, "CLEANUP", False):
+            self.assertEqual(self.run_process("My town.")[0], ["Mysore"])
+
+    def test_dictionary_replacements_apply_before_the_trigger_is_matched(self):
+        self.dictionary.write_text("git hob -> GitHub", encoding="utf-8")
+        self.snippets.write_text("my github -> https://example.com", encoding="utf-8")
+        self.assertEqual(self.run_process("My git hob.")[0], ["https://example.com"])
+
+    def test_a_sentence_containing_a_trigger_is_cleaned_up_as_usual(self):
+        self.snippets.write_text("my town -> Mysore", encoding="utf-8")
+        pasted, _ = self.run_process("um I love my town", reply="I love my town.")
+        self.assertEqual(pasted, ["I love my town."])
+
+    def test_picks_up_edited_snippets_without_a_restart(self):
+        with mock.patch.object(dictate, "CLEANUP", False):
+            self.assertEqual(self.run_process("my town")[0], ["my town"])
+            self.snippets.write_text("my town -> Mysore", encoding="utf-8")
+            self.assertEqual(self.run_process("my town")[0], ["Mysore"])
+            self.snippets.unlink()
+            self.assertEqual(self.run_process("my town")[0], ["my town"])
 
     def test_pastes_cleaned_text_and_prints_both_texts_and_stage_times(self):
         pasted, output = self.run_process("um hello there", reply="Hello there.")

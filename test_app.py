@@ -23,7 +23,9 @@ from unittest import mock
 import dictate
 import runtime
 import ui
-from test_dictate import FakeModel, FakeOllama, FakeRecorder, audio, temp_dictionary
+from test_dictate import (
+    FakeModel, FakeOllama, FakeRecorder, audio, temp_dictionary, temp_snippets,
+)
 
 HERE = Path(__file__).parent
 
@@ -105,6 +107,7 @@ class PrivacyTests(unittest.TestCase):
 
     def setUp(self):
         temp_dictionary(self, f"mango sorbet -> {self.TERM}\n")
+        temp_snippets(self, "walnut trigger -> hazelnut snippet\n")
 
     def logged(self, model, paste=None, **server):
         stream = io.StringIO()
@@ -124,12 +127,28 @@ class PrivacyTests(unittest.TestCase):
         return ok, stream.getvalue()
 
     def assert_private(self, log):
-        for word in [*self.SECRET.split(), self.TERM, "mango", "sorbet"]:
+        for word in [*self.SECRET.split(), self.TERM, "mango", "sorbet", "walnut", "hazelnut"]:
             self.assertNotIn(word, log)
 
     def test_successful_dictation(self):
         ok, log = self.logged(FakeModel(self.SECRET), reply=self.SECRET)
         self.assertTrue(ok)
+        self.assert_private(log)
+
+    def test_pasted_snippet(self):
+        pasted = []
+        ok, log = self.logged(FakeModel("Walnut trigger."), paste=pasted.append)
+        self.assertTrue(ok)
+        self.assertEqual(pasted, ["hazelnut snippet"])
+        self.assert_private(log)
+
+    def test_paste_error_that_quotes_a_snippet_is_logged_without_it(self):
+        def paste(text):
+            raise OSError(f"cannot paste {text!r}")
+
+        ok, log = self.logged(FakeModel("Walnut trigger."), paste=paste)
+        self.assertFalse(ok)
+        self.assertIn("OSError", log)
         self.assert_private(log)
 
     def test_refused_reply(self):

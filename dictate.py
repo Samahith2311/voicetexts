@@ -37,12 +37,14 @@ from faster_whisper.utils import download_model
 from pynput import keyboard
 
 import dictionary
+import snippets
 import ui
 
 log = logging.getLogger("voicetexts")  # never give it dictated text
 
 SETTINGS_FILE = runtime.SETTINGS_FILE
 DICTIONARY_FILE = dictionary.DICTIONARY_FILE
+SNIPPETS_FILE = snippets.SNIPPETS_FILE
 MODEL_NAME = "large-v3-turbo"
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
@@ -150,6 +152,25 @@ def words(text):
         char if char == "%" or unicodedata.category(char)[0] in "LMNS" else " "
         for char in re.sub(r"['’]", "", text.lower())
     ).split()
+
+
+def find_snippet(spoken, saved):
+    """Return the text to paste instead of spoken, or None if it is not a trigger.
+
+    Only a dictation that is nothing but a trigger counts, first match first.
+    To expand triggers inside longer sentences later, change only this function:
+    process() pastes whatever it returns, with no cleanup.
+    """
+    said = words(spoken)
+    options = [said]
+    if said[-1:] == ["please"]:
+        options.append(said[:-1])
+    for option in filter(None, options):
+        for trigger, text in saved:
+            # Joined, because Whisper may write "e-mail" for "email".
+            if "".join(words(trigger)) == "".join(option):
+                return text
+    return None
 
 
 def in_order(some, all_words):
@@ -344,10 +365,13 @@ def process(model, audio):
         if not raw:
             print(f"Ignored: too short or silent ({transcribed - started:.2f}s).")
             return True
-        text, problem = clean_up(raw, terms)
+        snippet = find_snippet(raw, snippets.load(SNIPPETS_FILE))  # picks up any edits
+        text, problem = (snippet, None) if snippet is not None else clean_up(raw, terms)
         cleaned = time.perf_counter()
         print(f"Raw:     {raw}")
-        if problem:
+        if snippet is not None:
+            print("Snippet: found. Pasting its text.")
+        elif problem:
             print(f"Cleaned: not used, {problem}. Pasting raw.")
         else:
             print(f"Cleaned: {text}")
