@@ -115,19 +115,55 @@ class PasteTests(unittest.TestCase):
         clipboard = FakeClipboard("old")
         seen = []
         with mock.patch.object(dictate, "pyperclip", clipboard), \
-             mock.patch.object(dictate, "send_ctrl_v", lambda: seen.append(clipboard.text)), \
+             mock.patch.object(dictate, "send_ctrl", lambda key: seen.append((key, clipboard.text))), \
              mock.patch.object(dictate.time, "sleep"):
             dictate.paste_text("dictated")
-        self.assertEqual(seen, ["dictated"])
+        self.assertEqual(seen, [(dictate.VK_V, "dictated")])
         self.assertEqual(clipboard.text, "old")
 
     def test_restores_the_clipboard_even_if_pasting_fails(self):
         clipboard = FakeClipboard("old")
         with mock.patch.object(dictate, "pyperclip", clipboard), \
-             mock.patch.object(dictate, "send_ctrl_v", side_effect=OSError("blocked")):
+             mock.patch.object(dictate, "send_ctrl", side_effect=OSError("blocked")):
             with self.assertRaises(OSError):
                 dictate.paste_text("dictated")
         self.assertEqual(clipboard.text, "old")
+
+
+class CopySelectionTests(unittest.TestCase):
+    def copy(self, selected, empty_selection=False):
+        """Run copy_selection() in an app where selected is selected, or nothing if None."""
+        clipboard = FakeClipboard("old")
+        self.changes = 0
+
+        def send_ctrl(key):
+            self.assertEqual(key, dictate.VK_C)
+            if selected is not None:
+                clipboard.text = selected
+                self.changes += 1
+
+        with mock.patch.object(dictate, "pyperclip", clipboard), \
+             mock.patch.object(dictate, "send_ctrl", send_ctrl), \
+             mock.patch.object(dictate, "COPY_SECONDS", 0.05), \
+             mock.patch.object(dictate.selection, "sequence_number", lambda: self.changes), \
+             mock.patch.object(
+                 dictate.selection, "nothing_was_selected", return_value=empty_selection):
+            return dictate.copy_selection(), clipboard.text
+
+    def test_returns_the_selected_text_and_restores_the_clipboard(self):
+        self.assertEqual(self.copy("selected"), ("selected", "old"))
+
+    def test_nothing_selected_gives_no_text_and_leaves_the_clipboard(self):
+        self.assertEqual(self.copy(None), ("", "old"))
+
+    def test_the_line_an_editor_copies_without_a_selection_is_not_a_selection(self):
+        self.assertEqual(self.copy("whole line\r\n", empty_selection=True), ("", "old"))
+
+    def test_the_mark_vs_code_leaves_on_the_clipboard_is_recognised(self):
+        for value, expected in (("true", True), ("false", False)):
+            data = f'x\0vscode-editor-data{{"version":1,"isFromEmptySelection":{value}}}'
+            self.assertIs(dictate.selection.is_empty_mark(data.encode("utf-16-le")), expected)
+        self.assertIs(dictate.selection.is_empty_mark(b""), False)
 
 
 class KeyTests(unittest.TestCase):

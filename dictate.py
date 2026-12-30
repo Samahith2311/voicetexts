@@ -38,6 +38,7 @@ from pynput import keyboard
 
 import command
 import dictionary
+import selection
 import snippets
 import tones
 import ui
@@ -54,7 +55,8 @@ HOTKEY = keyboard.Key.ctrl_r
 SAMPLE_RATE = 16000  # what Whisper expects
 MIN_SECONDS = 0.3  # shorter recordings are treated as accidental taps
 PASTE_SETTLE_SECONDS = 0.3  # time for the target app to read the clipboard
-VK_V = 0x56
+COPY_SECONDS = 1.0  # longest wait for the target app to copy its selection
+VK_C, VK_V = 0x43, 0x56
 
 CLEANUP = True  # False pastes the raw transcript. The tray menu's saved choice wins.
 CLEANUP_MODEL = "qwen2.5:3b"
@@ -415,12 +417,32 @@ def warm_up_cleanup():
         log.warning("Cleanup unavailable: %s", error)
 
 
-def send_ctrl_v():
+def send_ctrl(virtual_key):
+    """Press Ctrl and a key, given as a virtual key so that it works on any layout."""
     controller = keyboard.Controller()
-    v = keyboard.KeyCode.from_vk(VK_V)  # virtual key, so it works on any layout
+    key = keyboard.KeyCode.from_vk(virtual_key)
     with controller.pressed(keyboard.Key.ctrl_l):
-        controller.press(v)
-        controller.release(v)
+        controller.press(key)
+        controller.release(key)
+
+
+def copy_selection():
+    """Return the text selected in the focused app, or "" if there is none.
+
+    The previous text clipboard is put back.
+    """
+    previous, before = pyperclip.paste(), selection.sequence_number()
+    send_ctrl(VK_C)
+    deadline = time.monotonic() + COPY_SECONDS
+    while selection.sequence_number() == before:
+        if time.monotonic() > deadline:
+            return ""  # nothing was copied, so nothing is selected
+        time.sleep(0.01)
+    try:
+        time.sleep(0.05)  # some apps add their formats one after the other
+        return "" if selection.nothing_was_selected() else pyperclip.paste()
+    finally:
+        pyperclip.copy(previous)
 
 
 def paste_text(text):
@@ -428,7 +450,7 @@ def paste_text(text):
     previous = pyperclip.paste()
     pyperclip.copy(text)
     try:
-        send_ctrl_v()
+        send_ctrl(VK_V)
         time.sleep(PASTE_SETTLE_SECONDS)
     finally:
         pyperclip.copy(previous)
