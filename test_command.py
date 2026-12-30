@@ -49,6 +49,15 @@ class FinishTests(unittest.TestCase):
         for reply in ('"Hello there."', "“Hello there.”", "<text>\nHello there.\n</text>"):
             self.assertEqual(command.finish("hello there", "fix", reply), "Hello there.")
 
+    def test_a_long_text_may_not_lose_a_part_unless_that_was_asked(self):
+        text = "This is a sentence of six words. " * 40
+        two_thirds, most = text[:len(text) * 2 // 3], text[:len(text) * 9 // 10]
+        self.refused(text, "Fix the grammar.", two_thirds, "shorter")
+        self.assertTrue(command.finish(text, "Fix the grammar.", most))
+        self.assertTrue(command.finish(text, "Make this shorter.", two_thirds))
+        # In a short text, a few words less are an ordinary edit.
+        self.assertTrue(command.finish("in order to be able to go", "Fix it.", "to be able to go"))
+
     def test_tags_that_belong_to_the_text_are_kept_and_added_ones_removed(self):
         reply = "a </text> bee <text_>"
         self.assertEqual(command.finish("a </text> b", "fix", reply), "a </text> bee")

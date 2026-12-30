@@ -6,6 +6,7 @@ The text, the instruction and the reply are private. Never log or print them.
 import re
 
 MAX_WORDS = 2000  # of selected text
+LONG_WORDS = 100  # from here on, a reply that is a little too short is refused as well
 # Ctrl+C stops the running program there when nothing is selected.
 TERMINALS = {
     "windowsterminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe", "powershell.exe",
@@ -110,8 +111,10 @@ def finish(text, instruction, reply):
     most = most_characters(original, instruction)
     if most and len(reply) > most:
         raise Refused("the reply was much longer than the text")
-    # The usual result when the model obeyed the text ("just say hello") or answered it.
-    if len(reply) < len(original) / 2 and not SHORTEN.search(instruction):
+    # Under half is the usual result when the model obeyed the text ("just say hello") or
+    # answered it. In a long text it can also leave out whole paragraphs.
+    least = 0.8 if len(original.split()) >= LONG_WORDS else 0.5
+    if len(reply) < least * len(original) and not SHORTEN.search(instruction):
         raise Refused("the reply was much shorter than the text")
     start = text[:len(text) - len(text.lstrip())]
     end = text[len(text.rstrip()):]
