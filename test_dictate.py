@@ -592,6 +592,81 @@ class FindSnippetTests(unittest.TestCase):
             self.assertIsNone(dictate.find_snippet(spoken, [("!!!", "x"), *self.SAVED]))
 
 
+class LoadModelTests(unittest.TestCase):
+    def load(self, problem="", failing=(), cached=("large-v3-turbo", "small")):
+        """Return what load_model() gives and the models it opened and downloaded."""
+        opened, downloaded = [], []
+
+        def whisper(path, device, compute_type):
+            opened.append((path, device, compute_type))
+            if device in failing:
+                raise RuntimeError("CUDA failed with error out of memory")
+            return FakeModel("")
+
+        def download(name, report):
+            downloaded.append(name)
+            return name
+
+        with mock.patch.object(dictate.firstrun, "gpu_problem", return_value=problem), \
+             mock.patch.object(dictate, "add_cuda_dlls"), \
+             mock.patch.object(dictate, "WhisperModel", whisper), \
+             mock.patch.object(
+                 dictate, "cached_model", lambda name: name if name in cached else None), \
+             mock.patch.object(dictate.firstrun, "download", download), \
+             mock.patch.object(dictate.dialog, "Dialog"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            _, reason = dictate.load_model()
+        return reason, opened, downloaded
+
+    def test_the_gpu_and_the_large_model_are_used_if_possible(self):
+        self.assertEqual(self.load(), ("", [("large-v3-turbo", "cuda", "float16")], []))
+
+    def test_without_a_usable_gpu_only_the_small_model_is_downloaded(self):
+        reason, opened, downloaded = self.load("No NVIDIA GPU was found.", cached=())
+        self.assertEqual(reason, "No NVIDIA GPU was found.")
+        self.assertEqual(opened, [("small", "cpu", "int8")])
+        self.assertEqual(downloaded, ["small"])
+
+    def test_falls_back_to_the_cpu_if_the_gpu_fails(self):
+        with self.assertLogs("voicetexts", "WARNING"):
+            reason, opened, _ = self.load(failing=["cuda"])
+        self.assertIn("could not be used", reason)
+        self.assertEqual([device for _, device, _ in opened], ["cuda", "cpu"])
+
+    def test_a_failed_download_is_not_taken_for_a_broken_gpu(self):
+        with mock.patch.object(
+            dictate, "model_path", side_effect=dictate.firstrun.DownloadFailed("offline")
+        ), self.assertRaises(dictate.firstrun.DownloadFailed):
+            self.load()
+
+    def test_the_packaged_app_finds_the_cuda_libraries_next_to_itself(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bin_dir = Path(folder) / "cuda" / "nvidia" / "cublas" / "bin"
+            bin_dir.mkdir(parents=True)
+            with mock.patch.dict(dictate.os.environ, {"PATH": "before"}), \
+                 mock.patch.object(dictate.sys, "frozen", True, create=True), \
+                 mock.patch.object(dictate.sys, "executable", str(Path(folder) / "x.exe")):
+                dictate.add_cuda_dlls()
+                self.assertEqual(dictate.os.environ["PATH"], f"{bin_dir};before")
+
+
+class WithoutOllamaTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(dictate, "OLLAMA_STATE", "missing"))
+
+    def test_the_raw_text_is_used_at_once(self):
+        with FakeOllama(reply="Hello.") as ollama:
+            self.assertEqual(dictate.clean_up("hello"), ("hello", "Ollama is not set up"))
+        self.assertEqual(ollama.requests, [])
+
+    def test_command_mode_refuses_without_touching_the_app(self):
+        with mock.patch.object(dictate, "copy_selection") as copy, \
+             contextlib.redirect_stdout(io.StringIO()), self.assertLogs("voicetexts"):
+            reason = dictate.process_command(FakeModel("fix it"), audio(1), 1)
+        self.assertEqual(reason, "Ollama is not set up")
+        copy.assert_not_called()
+
+
 class WarmUpTests(unittest.TestCase):
     def setUp(self):
         self.dictionary = temp_dictionary(self, "Supabase\n")

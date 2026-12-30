@@ -285,6 +285,17 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(self.status.reason, "")
         self.assertEqual(self.shown[-2:], ["error", "error"])  # shown again, without it
 
+    def test_a_note_is_shown_while_ready_and_not_with_an_error(self):
+        self.status.set_note("no cleanup")
+        self.assertEqual(self.shown, [])
+        self.status.loaded()
+        self.assertEqual(self.status.detail, "no cleanup")
+        self.status.set_note("")
+        self.assertEqual((self.shown, self.status.detail), (["ready", "ready"], ""))
+        self.status.set_note("on the CPU")
+        self.status.error("no download")
+        self.assertEqual((self.status.state, self.status.detail), ("error", "no download"))
+
     def test_load_failure(self):
         self.status.error()
         self.assertEqual(self.status.state, "error")
@@ -365,6 +376,7 @@ class IndicatorTests(unittest.TestCase):
 
 class TrayTests(unittest.TestCase):
     def setUp(self):
+        self.needs_setup = False
         self.cleanup, self.command, self.edits, self.quits = True, True, [], 0
 
         def toggle():
@@ -378,6 +390,7 @@ class TrayTests(unittest.TestCase):
 
         self.tray = ui.Tray(
             lambda: self.cleanup, toggle, lambda: self.command, toggle_command,
+            lambda: self.needs_setup, lambda: self.edits.append("setup"),
             lambda: self.edits.append("dictionary"),
             lambda: self.edits.append("snippets"), lambda: self.edits.append("tones"), quit_app,
         )
@@ -390,6 +403,20 @@ class TrayTests(unittest.TestCase):
             seen.add(self.tray.icon.icon.tobytes())
         self.assertEqual(len(seen), 6)
 
+    def test_the_ollama_steps_are_in_the_menu_only_while_they_are_needed(self):
+        self.needs_setup = True
+        items = {item.text: item for item in self.tray.icon.menu}
+        self.assertEqual(len(items), 7)
+        items["Set up Ollama"](self.tray.icon)
+        self.assertEqual(self.edits, ["setup"])
+        with mock.patch.object(self.tray.icon, "update_menu") as update:
+            self.tray.show("ready")
+            self.tray.show("recording")
+            update.assert_called_once()  # not each time: the menu may be open
+            self.needs_setup = False
+            self.tray.show("ready")
+            self.assertEqual(update.call_count, 2)
+
     def test_the_reason_of_an_error_is_in_the_tooltip(self):
         self.tray.show("error", "more than 2000 words are selected")
         self.assertEqual(
@@ -399,7 +426,7 @@ class TrayTests(unittest.TestCase):
         self.assertEqual(self.tray.icon.title, "voicetexts: ready")
 
     def test_menu_has_the_switches_the_files_and_quit(self):
-        items = self.tray.icon.menu.items
+        items = list(self.tray.icon.menu)
         self.assertEqual(
             [item.text for item in items],
             ["Cleanup", "Command mode", "Edit dictionary", "Edit snippets", "Edit tones", "Quit"],
@@ -591,6 +618,95 @@ class CommandKeyTests(unittest.TestCase):
         self.assertEqual(self.queued()[-1], ("command", False))
 
 
+class FirstRunTests(TempFolder):
+    """load_in_background() on PCs where something is missing."""
+
+    def setUp(self):
+        super().setUp()
+        self.events, self.states = Queue(), ["ready"]
+        self.warm_up, self.dialog = mock.Mock(), mock.Mock()
+        for name, value in {
+            "SETTINGS_FILE": self.folder / "settings.json",
+            "DICTIONARY_FILE": self.folder / "dictionary.txt",
+            "SNIPPETS_FILE": self.folder / "snippets.txt",
+            "TONES_FILE": self.folder / "tones.txt",
+            "OLLAMA_STATE": "ready", "OLLAMA_CHECK_SECONDS": 0.01, "GPU_PROBLEM": "",
+            "warm_up_cleanup": self.warm_up,
+        }.items():
+            self.enterContext(mock.patch.object(dictate, name, value))
+        self.enterContext(mock.patch.object(dictate.dialog, "Dialog", self.dialog))
+        self.enterContext(mock.patch.object(
+            dictate.firstrun, "ollama_state",
+            lambda *args: self.states.pop(0) if len(self.states) > 1 else self.states[0],
+        ))
+        self.enterContext(redirect_stdout(io.StringIO()))
+
+    def load(self, problem="", **options):
+        options = options or {"return_value": ("model", problem)}
+        with mock.patch.object(dictate, "load_model", **options):
+            dictate.load_in_background(self.events)
+
+    def queued(self):
+        return [self.events.get_nowait() for _ in range(self.events.qsize())]
+
+    def text(self):
+        return " ".join(str(part) for part in self.dialog.call_args.args)
+
+    def test_no_message_when_everything_is_there(self):
+        self.load()
+        self.dialog.assert_not_called()
+        self.warm_up.assert_called_once()
+        self.assertEqual(self.queued(), [("note", ""), ("ready", "model")])
+
+    def test_a_missing_ollama_is_explained_once_and_dictation_is_ready(self):
+        self.states = ["missing"]
+        with mock.patch.object(dictate.threading, "Thread"):
+            self.load()
+            self.assertIn("ollama pull qwen2.5:3b", self.text())
+            labels = [label for label, _ in self.dialog.call_args.kwargs["buttons"]]
+            self.assertEqual(labels, ["Open the download page", "Copy the command"])
+            self.assertEqual(self.queued()[-1], ("ready", "model"))
+            self.warm_up.assert_not_called()
+            self.load()
+        self.dialog.assert_called_once()
+
+    def test_cleanup_starts_by_itself_once_ollama_is_set_up(self):
+        self.states = ["missing", "missing", "no model", "ready"]
+        self.load()
+        self.assertTrue(wait_for(lambda: self.warm_up.called))
+        self.assertTrue(wait_for(lambda: dictate.OLLAMA_STATE == "ready"))
+        self.assertTrue(wait_for(lambda: self.events.qsize() >= 3))
+        self.assertEqual(self.queued()[-1], ("note", ""))
+
+    def test_the_cpu_is_explained_once_and_stays_in_the_tooltip(self):
+        for _ in range(2):
+            self.load("No NVIDIA GPU was found.")
+            note = dict(self.queued())["note"]
+            self.assertIn("CPU", note)
+        self.dialog.assert_called_once()
+        self.assertIn("No NVIDIA GPU was found.", self.text())
+        self.assertIn("small", self.text())
+
+    def test_no_ollama_message_if_nothing_uses_it(self):
+        self.states = ["missing"]
+        with mock.patch.object(dictate, "CLEANUP", False), \
+             mock.patch.object(dictate, "COMMAND_MODE", False), \
+             mock.patch.object(dictate.threading, "Thread"):
+            self.load()
+        self.dialog.assert_not_called()
+
+    def test_a_failed_download_says_what_to_do(self):
+        with self.assertLogs("voicetexts", "ERROR"):
+            self.load(side_effect=dictate.firstrun.DownloadFailed("offline"))
+        self.assertIn("internet", self.text())
+        self.assertEqual(self.queued(), [("failed", "the speech model was not downloaded")])
+
+    def test_the_tooltip_fits_in_what_windows_allows(self):
+        with mock.patch.object(dictate, "GPU_PROBLEM", "x"), \
+             mock.patch.object(dictate, "OLLAMA_STATE", "missing"):
+            self.assertLess(len(f"voicetexts: ready, {dictate.note()}"), 128)
+
+
 class MenuActionTests(TempFolder):
     def test_edit_dictionary_opens_the_file_creating_it_if_needed(self):
         path = self.folder / "dictionary.txt"
@@ -628,7 +744,8 @@ class MenuActionTests(TempFolder):
         with mock.patch.object(dictate, "DICTIONARY_FILE", path), \
              mock.patch.object(dictate, "SNIPPETS_FILE", snippets_path), \
              mock.patch.object(dictate, "TONES_FILE", tones_path), \
-             mock.patch.object(dictate, "load_model"), \
+             mock.patch.object(dictate, "load_model", return_value=("model", "")), \
+             mock.patch.object(dictate.firstrun, "ollama_state", return_value="ready"), \
              mock.patch.object(dictate, "warm_up_cleanup"), \
              redirect_stdout(io.StringIO()):
             dictate.load_in_background(Queue())

@@ -38,7 +38,9 @@ from faster_whisper.utils import download_model
 from pynput import keyboard
 
 import command
+import dialog
 import dictionary
+import firstrun
 import selection
 import snippets
 import tones
@@ -55,6 +57,8 @@ DICTIONARY_FILE = dictionary.DICTIONARY_FILE
 SNIPPETS_FILE = snippets.SNIPPETS_FILE
 TONES_FILE = tones.TONES_FILE
 MODEL_NAME = "large-v3-turbo"
+CPU_MODEL_NAME = "small"  # used without a working NVIDIA GPU
+GPU_PROBLEM = ""  # why the CPU is used, set while loading
 LANGUAGE = None  # None auto-detects; set "en" etc. to force one language
 HOTKEY = keyboard.Key.ctrl_r
 COMMAND_HOTKEY = keyboard.Key.f9  # not Right Alt: many layouts type with it (AltGr)
@@ -71,6 +75,8 @@ COMMAND_MODE = True  # hold COMMAND_HOTKEY to edit the selected text
 COMMAND_MODEL = CLEANUP_MODEL  # edits selected text in command mode
 COMMAND_TIMEOUT_SECONDS = 20.0  # after this the selected text is left as it is
 NUM_CTX = 8192  # one size for both uses: another one makes Ollama reload the model
+OLLAMA_STATE = firstrun.READY  # what is missing, set while loading
+OLLAMA_CHECK_SECONDS = 10  # while something is missing
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 # No proxies: the transcript must only ever go to this computer.
 LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -176,30 +182,80 @@ CORRECTIONS = re.compile(
 
 
 def add_cuda_dlls():
-    """Put the pip-installed NVIDIA DLLs on PATH so CTranslate2 can load them."""
-    for bin_dir in Path(sysconfig.get_paths()["purelib"]).glob("nvidia/*/bin"):
+    """Put the NVIDIA DLLs from pip or the installer on PATH so CTranslate2 can load them."""
+    if getattr(sys, "frozen", False):  # the packaged app
+        folder = Path(sys.executable).parent / "cuda"
+    else:
+        folder = Path(sysconfig.get_paths()["purelib"])
+    for bin_dir in folder.glob("nvidia/*/bin"):
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
 
-def model_path():
-    """Return the cached model folder; use the network only if it is missing."""
+def cached_model(name):
+    """The folder of a model that was downloaded before, or None."""
     try:
-        path = download_model(MODEL_NAME, local_files_only=True)
-        if os.path.isfile(os.path.join(path, "model.bin")):
-            return path
+        path = download_model(name, local_files_only=True)
     except Exception:  # huggingface_hub raises several types when not cached
-        pass
-    print("Downloading the model (first run only, about 1.6 GB)...")
-    return download_model(MODEL_NAME)
+        return None
+    return path if os.path.isfile(os.path.join(path, "model.bin")) else None
+
+
+def model_path(name):
+    """Return the model folder; use the network only if it is missing."""
+    path = cached_model(name)
+    if path:
+        return path
+    print(f"Downloading the speech model {name} (first run only)...")
+    progress = [0, 0]  # bytes done and in total
+    finished = threading.Event()
+
+    def report(done, total):
+        progress[:] = done, total
+
+    def show():
+        if finished.is_set():
+            return None
+        done, total = progress
+        return firstrun.progress_text(done, total), 100 * done / total if total else 0
+
+    message = dialog.Dialog(
+        "Downloading the speech model",
+        "This is needed once. After that, speech is turned into text on this computer, "
+        "without the internet. You can close this message: the download goes on, and the "
+        "tray icon turns green when voicetexts is ready.",
+        progress=show,
+    )
+    message.start()
+    try:
+        return firstrun.download(name, report)
+    finally:
+        finished.set()
+
+
+def open_model(name, device, compute_type):
+    path = model_path(name)
+    try:
+        model = WhisperModel(path, device=device, compute_type=compute_type)
+        # Warm up: surfaces missing CUDA libraries now instead of on first dictation.
+        segments, _ = model.transcribe(np.zeros(SAMPLE_RATE, np.float32), language="en")
+        list(segments)
+    except Exception as error:
+        raise RuntimeError(f"{name} on {device}: {error}") from error
+    return model
 
 
 def load_model():
+    """Return the speech model and why it is not on the GPU, or ""."""
     add_cuda_dlls()
-    model = WhisperModel(model_path(), device="cuda", compute_type="float16")
-    # Warm up: surfaces missing CUDA libraries now instead of on first dictation.
-    segments, _ = model.transcribe(np.zeros(SAMPLE_RATE, np.float32), language="en")
-    list(segments)
-    return model
+    problem = firstrun.gpu_problem()
+    if not problem:
+        try:
+            return open_model(MODEL_NAME, "cuda", "float16"), ""
+        except RuntimeError as error:
+            log.warning("The GPU could not be used. Using the CPU. %s", error)
+            problem = "The NVIDIA GPU could not be used. The log has the details."
+    print(f"{problem} Using the CPU with the smaller model {CPU_MODEL_NAME}.")
+    return open_model(CPU_MODEL_NAME, "cpu", "int8"), problem
 
 
 def transcribe(model, audio, terms=()):
@@ -384,6 +440,8 @@ def clean_up(raw, terms=(), tone=tones.PLAIN):
     """Return (cleaned text, None), or (raw, why the cleanup was not used)."""
     if not CLEANUP:
         return raw, "cleanup is off"
+    if OLLAMA_STATE != firstrun.READY:
+        return raw, "Ollama is not set up"
     result = {}
 
     def request():
@@ -560,6 +618,8 @@ def edit_selection(model, audio, window):
 
     Raises on any problem. Until the last line, nothing in the app has changed.
     """
+    if OLLAMA_STATE != firstrun.READY:
+        raise command.Refused("Ollama is not set up")
     if tones.program_name(window) in command.TERMINALS:
         raise command.Refused("it does not work in a terminal")
     if tones.GetForegroundWindow() != window:
@@ -653,7 +713,9 @@ class App:
             self.status.loaded()
             print("Ready. Hold Right Ctrl to dictate. Press Ctrl+C here to quit.")
         elif kind == "failed":
-            self.status.error()
+            self.status.error(value or "")
+        elif kind == "note":
+            self.status.set_note(value)
         elif kind in ("key", "command") and self.model is not None:
             self._key(kind, value)
         return True
@@ -695,23 +757,104 @@ class App:
             self.status.processing_done(ok)
 
 
+def note():
+    """What the tooltip of the ready app adds, for a PC where something is missing."""
+    notes = ["on the CPU, slower"] if GPU_PROBLEM else []
+    if OLLAMA_STATE != firstrun.READY:
+        notes.append("no cleanup or commands: Ollama is not set up")
+    return ", ".join(notes)
+
+
+def show_ollama_steps():
+    """Tray menu action, and part of the first run: say how to set up Ollama."""
+    show_message("Set up cleanup and command mode", ollama=OLLAMA_STATE != firstrun.READY)
+
+
+def show_message(heading, text="", ollama=False):
+    buttons = []
+    if ollama:
+        text += firstrun.setup_steps(OLLAMA_STATE, CLEANUP_MODEL)
+        if OLLAMA_STATE == firstrun.MISSING:
+            page = firstrun.OLLAMA_PAGE
+            buttons.append(("Open the download page", lambda: os.startfile(page)))
+        pull = firstrun.pull_command(CLEANUP_MODEL)
+        buttons.append(("Copy the command", lambda: pyperclip.copy(pull)))
+    dialog.Dialog(heading, text or "Ollama is ready.", buttons=buttons).start()
+
+
+def first_time(name):
+    """True once for each message, so that it does not come back at every start."""
+    if runtime.load_setting(name, False, SETTINGS_FILE):
+        return False
+    remember(name, True)
+    return True
+
+
+def tell_what_is_missing():
+    """On the first run, explain a missing GPU or Ollama. The tooltip keeps saying it."""
+    needs_ollama = OLLAMA_STATE != firstrun.READY and (CLEANUP or COMMAND_MODE)
+    cpu = bool(GPU_PROBLEM) and first_time("told_cpu")
+    ollama = needs_ollama and first_time("told_ollama")
+    if cpu or ollama:
+        text = (
+            f"{GPU_PROBLEM} Speech is recognised on the CPU with a smaller model "
+            f"({CPU_MODEL_NAME}). It works, but it is slower and makes more mistakes.\n\n"
+        )
+        show_message(
+            "voicetexts is ready. Hold Right Ctrl and speak.", text if cpu else "", ollama
+        )
+
+
+def ollama_state():
+    return firstrun.ollama_state(OLLAMA_URL, {CLEANUP_MODEL, COMMAND_MODEL})
+
+
+def wait_for_ollama(events):
+    """Switch cleanup and command mode on as soon as Ollama is set up."""
+    global OLLAMA_STATE
+    while OLLAMA_STATE != firstrun.READY:
+        time.sleep(OLLAMA_CHECK_SECONDS)
+        state = ollama_state()
+        if state == firstrun.READY:
+            warm_up_cleanup()
+        OLLAMA_STATE = state
+    events.put(("note", note()))
+
+
 def load_in_background(events):
     """Load the models off the main thread, so that Quit works meanwhile."""
+    global GPU_PROBLEM, OLLAMA_STATE
     dictionary.create(DICTIONARY_FILE)
     snippets.create(SNIPPETS_FILE)
     tones.create(TONES_FILE)
     try:
-        print(f"Loading {MODEL_NAME} on the GPU...")
+        print("Loading the speech model...")
         started = time.perf_counter()
-        model = load_model()
+        model, GPU_PROBLEM = load_model()
         print(f"Model loaded in {time.perf_counter() - started:.1f}s.")
-        warm_up_cleanup()
+        OLLAMA_STATE = ollama_state()
+        if OLLAMA_STATE == firstrun.READY:
+            warm_up_cleanup()
+        else:
+            print("Ollama is not set up. Pasting the raw transcript until it is.")
+            threading.Thread(target=wait_for_ollama, args=(events,), daemon=True).start()
+    except firstrun.DownloadFailed as error:
+        print(f"Could not download the speech model: {error}")
+        log.error("Could not download the speech model: %s", error)
+        show_message(
+            "The speech model could not be downloaded",
+            "Check the internet connection and that at least 3 GB of disk space is free. "
+            "Then right-click the tray icon, choose Quit, and start voicetexts again.",
+        )
+        events.put(("failed", "the speech model was not downloaded"))
     except Exception as error:
         print(f"Could not load the speech model: {error}")
         log.exception("Could not load the speech model")
         events.put(("failed", None))
     else:
+        events.put(("note", note()))
         events.put(("ready", model))
+        tell_what_is_missing()
 
 
 def remember(name, value):
@@ -781,12 +924,13 @@ def main():
     indicator = ui.Indicator()
     tray = ui.Tray(
         lambda: CLEANUP, toggle_cleanup, lambda: COMMAND_MODE, toggle_command_mode,
+        lambda: OLLAMA_STATE != firstrun.READY, show_ollama_steps,
         edit_dictionary, edit_snippets, edit_tones,
         lambda: events.put(("quit", None)),
     )
 
     def show(state):
-        tray.show(state, status.reason if state == "error" else "")
+        tray.show(state, status.detail)
         indicator.show(state)
 
     status = ui.Status(show)

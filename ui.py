@@ -29,6 +29,7 @@ class Status:
         self._loading, self._recording, self._pending, self._error = True, False, 0, False
         self._command = False
         self.reason = ""  # of the error, if known. Never the user's text.
+        self._note = ""  # shown while ready
         self._shown = ("loading", "")
 
     @property
@@ -41,6 +42,11 @@ class Status:
             return "error"
         return "loading" if self._loading else "ready"
 
+    @property
+    def detail(self):
+        """What to add to the state in the tooltip, or ""."""
+        return {"error": self.reason, "ready": self._note}.get(self.state, "")
+
     def _update(self, pending_change=0, reason="", **changes):
         with self._lock:
             self._pending += pending_change  # counted under the lock: two threads
@@ -48,7 +54,7 @@ class Status:
                 setattr(self, f"_{name}", value)
             if "error" in changes:
                 self.reason = reason
-            shown = (self.state, self.reason if self.state == "error" else "")
+            shown = (self.state, self.detail)
             if shown != self._shown:
                 self._shown = shown
                 self._show(self.state)
@@ -56,8 +62,11 @@ class Status:
     def loaded(self):
         self._update(loading=False)
 
-    def error(self):
-        self._update(loading=False, recording=False, error=True)
+    def error(self, reason=""):
+        self._update(reason=reason, loading=False, recording=False, error=True)
+
+    def set_note(self, note):
+        self._update(note=note)
 
     def set_recording(self, recording, command=False):
         if recording:  # a new recording clears an old error
@@ -88,15 +97,19 @@ def icon_image(state):
 class Tray:
     def __init__(
         self, cleanup_enabled, toggle_cleanup, command_enabled, toggle_command,
-        edit_dictionary, edit_snippets, edit_tones, quit_app,
+        needs_setup, show_setup, edit_dictionary, edit_snippets, edit_tones, quit_app,
     ):
         self._images = {state: icon_image(state) for state in COLOURS}
+        self._needs_setup, self._setup_listed = needs_setup, needs_setup()
         menu = pystray.Menu(
             pystray.MenuItem(
                 "Cleanup", lambda: toggle_cleanup(), checked=lambda item: cleanup_enabled()
             ),
             pystray.MenuItem(
                 "Command mode", lambda: toggle_command(), checked=lambda item: command_enabled()
+            ),
+            pystray.MenuItem(
+                "Set up Ollama", lambda: show_setup(), visible=lambda item: needs_setup()
             ),
             pystray.MenuItem("Edit dictionary", lambda: edit_dictionary()),
             pystray.MenuItem("Edit snippets", lambda: edit_snippets()),
@@ -120,9 +133,12 @@ class Tray:
         if not ready.wait(10):
             log.error("The tray icon did not appear")
 
-    def show(self, state, reason=""):
+    def show(self, state, detail=""):
         self.icon.icon = self._images[state]
-        self.icon.title = f"voicetexts: {state}" + (f", {reason}" if reason else "")
+        self.icon.title = f"voicetexts: {state}" + (f", {detail}" if detail else "")
+        if self._needs_setup() != self._setup_listed:  # not each time: the menu may be open
+            self._setup_listed = self._needs_setup()
+            self.icon.update_menu()
 
     def stop(self):
         if self._started:
