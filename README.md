@@ -126,6 +126,7 @@ Right-click the tray icon for the menu:
 - **Cleanup**: tick to turn cleanup on, untick to turn it off. The choice is
   remembered.
 - **Edit dictionary**: open your [personal dictionary](#personal-dictionary).
+- **Edit snippets**: open your [voice snippets](#voice-snippets).
 - **Quit**: stop the app.
 
 ## Run in a console
@@ -152,10 +153,11 @@ The app keeps these in `%LOCALAPPDATA%\voicetexts`:
 |------|----------|
 | `settings.json` | The cleanup choice from the tray menu |
 | `dictionary.txt` | Your [personal dictionary](#personal-dictionary) |
+| `snippets.txt` | Your [voice snippets](#voice-snippets) |
 | `voicetexts.log` | Warnings and errors. Rotates at 1 MB, one old copy kept |
 | `crash.log` | Traces of crashes inside native libraries |
 
-Dictated text and dictionary entries are never written to the log. For a failure
+Dictated text, dictionary entries and snippets are never written to the log. For a failure
 after transcription, or one whose message quotes a dictionary term, only the
 error type and the place in the code are logged.
 
@@ -191,6 +193,39 @@ terms may differ, so add a `->` line for a word that stays wrong.
 With the starter terms, `qwen2.5:3b` kept every term's spelling in 11 test
 sentences. The term "Whisper" did not capitalise the ordinary word "whisper": not
 in 30 synthetic voice clips, nor in 10 sentences given to the cleanup model.
+
+## Voice snippets
+
+Say a short trigger phrase on its own and a saved text is pasted instead. List
+them one per line in `%LOCALAPPDATA%\voicetexts\snippets.txt`, as
+`trigger phrase -> text to type`. The app creates the file with two examples.
+Open it with **Edit snippets** in the tray menu, then save. Changes apply from
+your next dictation, without a restart.
+
+```
+# Lines starting with # are ignored.
+my github -> https://github.com/Samahith2311
+my college -> Maharaja Institute of Technology Mysore
+sign off -> Kind regards,\nSamahith
+```
+
+> **Warning:** do not store passwords, card numbers or other secrets in this
+> file. It is plain text that any program you run can read, and a pasted snippet
+> goes through the clipboard, where clipboard history (Win+V) can keep it.
+
+- The whole dictation must be the trigger. Capitals, punctuation, hyphens, the
+  spaces between words and a "please" at the end are ignored. A trigger inside a
+  longer sentence is left alone.
+- The text is pasted exactly as written. The cleanup model is not used.
+- `\n` in the text starts a new line. It always does, so a path such as
+  `C:\new` cannot be stored. In a terminal, a new line can run the command.
+- Only the first `->` separates, so the text may contain more of them. If two
+  lines have the same trigger, the first one is used.
+- [Dictionary](#personal-dictionary) replacements are made before the trigger is
+  matched. If a trigger is often misheard, add a `->` line there.
+- These lines are skipped: no `->`, nothing on one side of it, control
+  characters other than tabs, or text that is not UTF-8. The other lines still
+  apply. A missing file means no snippets.
 
 ## Cleanup
 
@@ -286,6 +321,7 @@ Without a console, look in `%LOCALAPPDATA%\voicetexts\voicetexts.log`.
 ```powershell
 .venv\Scripts\python -m unittest test_dictate        # no GPU or Ollama needed
 .venv\Scripts\python -m unittest test_dictionary     # no GPU or Ollama needed
+.venv\Scripts\python -m unittest test_snippets       # no GPU or Ollama needed
 .venv\Scripts\python -m unittest test_app            # needs a desktop session
 .venv\Scripts\python -m unittest test_cleanup_model  # needs Ollama and the model
 ```
