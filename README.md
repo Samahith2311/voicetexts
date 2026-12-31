@@ -619,3 +619,5 @@ lists every component. The main ones:
 pystray and pynput are included as plain files, in `_internal\pystray` and
 `_internal\pynput`, so that you can replace them with your own version. FFmpeg, which
 faster-whisper normally brings along, is not included.
+
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) has the details for the main ones.
