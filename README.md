@@ -597,6 +597,8 @@ were the spoken ones.
 
 ## Licenses
 
+voicetexts is under the [MIT License](LICENSE). Copyright (c) 2026 Samahith A.
+
 The installer puts the license texts in the `licenses` folder of the app. `INDEX.txt`
 lists every component. The main ones:
 
